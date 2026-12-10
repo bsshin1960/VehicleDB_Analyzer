@@ -1070,8 +1070,8 @@ def detect_time_column(columns: list[str]) -> str | None:
     return columns[0]
 
 
-# "CSV 이름 변경.xlsx" 기준 공식 컬럼명 매핑 (하드코딩 — 외부 엑셀 파일 없이도 단독 동작)
-CSV_RENAME_MAP: dict[str, str] = {
+# "CSV 이름 변경.xlsx" 기준 공식 컬럼명 매핑 (기본 내장 — 외부 엑셀 파일이 있으면 동적으로 병합·확장)
+_BUILTIN_CSV_RENAME_MAP: dict[str, str] = {
     "j1939::CCVS1::PTOGovernorState": "PTO상태",
     "j1939::CCVS1::ParkingBrakeSwitch": "주차브레이크스위치",
     "j1939::CCVS1::WheelBasedVehicleSpeed[km/h]": "차속[Km/h]",
@@ -1103,6 +1103,8 @@ CSV_RENAME_MAP: dict[str, str] = {
     "Debug_Mix360V_r2::PTO_DBGd694h::V_UI1A_ChargingError": "UI 충전에러",
 }
 
+CSV_RENAME_MAP: dict[str, str] = dict(_BUILTIN_CSV_RENAME_MAP)
+
 
 def _extract_signal_basename(col: str) -> str:
     """DBC::MSG::Signal[unit] 형식에서 순수 시그널명만 추출합니다."""
@@ -1114,18 +1116,132 @@ def _extract_signal_basename(col: str) -> str:
     return s
 
 
-_CSV_RENAME_EXACT_LOWER: dict[str, str] = {
-    k.strip().lower(): v for k, v in CSV_RENAME_MAP.items()
-}
-_CSV_RENAME_SIGNAL_LOWER: dict[str, str] = {
-    _extract_signal_basename(k).lower(): v for k, v in CSV_RENAME_MAP.items()
-}
-_CSV_RENAME_ORDER_EXACT_LOWER: dict[str, int] = {
-    k.strip().lower(): idx for idx, k in enumerate(CSV_RENAME_MAP.keys())
-}
-_CSV_RENAME_ORDER_SIGNAL_LOWER: dict[str, int] = {
-    _extract_signal_basename(k).lower(): idx for idx, k in enumerate(CSV_RENAME_MAP.keys())
-}
+_CSV_RENAME_EXACT_LOWER: dict[str, str] = {}
+_CSV_RENAME_SIGNAL_LOWER: dict[str, str] = {}
+_CSV_RENAME_ORDER_EXACT_LOWER: dict[str, int] = {}
+_CSV_RENAME_ORDER_SIGNAL_LOWER: dict[str, int] = {}
+
+
+def _rebuild_csv_rename_indexes():
+    _CSV_RENAME_EXACT_LOWER.clear()
+    _CSV_RENAME_SIGNAL_LOWER.clear()
+    _CSV_RENAME_ORDER_EXACT_LOWER.clear()
+    _CSV_RENAME_ORDER_SIGNAL_LOWER.clear()
+    for idx, (k, v) in enumerate(CSV_RENAME_MAP.items()):
+        kl = k.strip().lower()
+        bl = _extract_signal_basename(k).lower()
+        _CSV_RENAME_EXACT_LOWER[kl] = v
+        if bl:
+            _CSV_RENAME_SIGNAL_LOWER[bl] = v
+        _CSV_RENAME_ORDER_EXACT_LOWER[kl] = idx
+        if bl and bl not in _CSV_RENAME_ORDER_SIGNAL_LOWER:
+            _CSV_RENAME_ORDER_SIGNAL_LOWER[bl] = idx
+
+
+def find_csv_rename_excel() -> str | None:
+    """실행 폴더 및 상위 루트 폴더에서 'CSV 이름 변경.xlsx' 경로를 탐색합니다."""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.extend([exe_dir, os.path.dirname(exe_dir)])
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates.extend([script_dir, os.path.dirname(script_dir), os.getcwd()])
+    seen = set()
+    for d in candidates:
+        if not d:
+            continue
+        nd = os.path.normcase(os.path.abspath(d))
+        if nd in seen:
+            continue
+        seen.add(nd)
+        p = os.path.join(d, "CSV 이름 변경.xlsx")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def refresh_csv_rename_map() -> str | None:
+    """'CSV 이름 변경.xlsx'가 존재하면 입력된 모든 항목을 읽어 CSV_RENAME_MAP과 인덱스를 최신화합니다."""
+    merged: dict[str, str] = dict(_BUILTIN_CSV_RENAME_MAP)
+    xlsx_path = find_csv_rename_excel()
+    if xlsx_path:
+        try:
+            wb = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
+            excel_entries: dict[str, str] = {}
+            for ws in wb.worksheets:
+                orig_col_idx = None
+                new_col_idx = None
+                for row in ws.iter_rows(values_only=True):
+                    vals = [str(v).strip() if v is not None else "" for v in row]
+                    if orig_col_idx is None or new_col_idx is None:
+                        for ci, cell_txt in enumerate(vals):
+                            if cell_txt in ("기존", "원본", "기존명", "원본명", "시그널명", "컬럼명"):
+                                orig_col_idx = ci
+                            elif cell_txt in ("변경", "변경명", "한글명", "표시명"):
+                                new_col_idx = ci
+                        continue
+                    if orig_col_idx >= len(vals) or new_col_idx >= len(vals):
+                        continue
+                    orig_name = vals[orig_col_idx]
+                    new_name = vals[new_col_idx]
+                    if not orig_name or not new_name:
+                        continue
+                    if orig_name.startswith(("■", "▣")) or new_name.startswith(("■", "▣")):
+                        continue
+                    excel_entries[orig_name] = new_name
+            wb.close()
+            if excel_entries:
+                # 엑셀에 입력된 항목을 우선 순서대로 배치하고, 내장 매핑 중 엑셀에 없는 항목은 뒤에 보존
+                ordered: dict[str, str] = {}
+                for k, v in excel_entries.items():
+                    ordered[k] = v
+                for k, v in _BUILTIN_CSV_RENAME_MAP.items():
+                    if k not in ordered and _extract_signal_basename(k).lower() not in {
+                        _extract_signal_basename(ek).lower() for ek in ordered
+                    }:
+                        ordered[k] = v
+                merged = ordered
+        except Exception:
+            pass
+
+    CSV_RENAME_MAP.clear()
+    CSV_RENAME_MAP.update(merged)
+    _rebuild_csv_rename_indexes()
+    return xlsx_path
+
+
+def get_default_core_signals() -> list[str]:
+    """★기본핵심항목에 포함될 전체 시그널 목록('CSV 이름 변경.xlsx' 전 항목 + 기본 핵심)을 반환합니다."""
+    out: list[str] = []
+    seen_low: set[str] = set()
+    for s in list(CSV_RENAME_MAP.keys()) + list(DEFAULT_CORE_SIGNALS) + ["Vf_CANin_MotSpeed"]:
+        sl = s.strip().lower()
+        bl = _extract_signal_basename(s).lower()
+        if sl in seen_low or (bl and bl in seen_low):
+            continue
+        out.append(s)
+        seen_low.add(sl)
+        if bl:
+            seen_low.add(bl)
+    return out
+
+
+def is_default_core_signal(col: str) -> bool:
+    """해당 CSV 컬럼이 ★기본핵심항목('CSV 이름 변경.xlsx' 전 항목 포함)에 속하는지 판정합니다."""
+    raw = str(col).strip()
+    if not raw:
+        return False
+    low = raw.lower()
+    base_low = _extract_signal_basename(raw).lower()
+    if low in _CSV_RENAME_EXACT_LOWER or (base_low and base_low in _CSV_RENAME_SIGNAL_LOWER):
+        return True
+    for s in DEFAULT_CORE_SIGNALS:
+        if raw == s or base_low == s.lower():
+            return True
+    return False
+
+
+refresh_csv_rename_map()
 
 
 def get_csv_rename_priority(raw_name: str) -> int | None:
@@ -1686,6 +1802,11 @@ class CorePresetDialog(QDialog):
         self.csv_columns = list(csv_columns)
         self.label_map = dict(label_map)
         self._col_lower_map = {c.lower(): c for c in self.csv_columns}
+        self._col_basename_map: dict[str, list[str]] = {}
+        for c in self.csv_columns:
+            bl = _extract_signal_basename(c).lower()
+            if bl:
+                self._col_basename_map.setdefault(bl, []).append(c)
         self._updating_channels = False
         self.run_after_apply = False
         self.selected_preset_name = ""
@@ -1914,12 +2035,13 @@ class CorePresetDialog(QDialog):
 
     def _reload_presets(self, select_path: str | None = None):
         os.makedirs(self.presets_dir, exist_ok=True)
+        refresh_csv_rename_map()
         self.list_presets.clear()
 
-        # 기본 내장 핵심 항목
-        builtin_sigs = list(DEFAULT_CORE_SIGNALS) + ["Vf_CANin_MotSpeed"]
-        it_def = QListWidgetItem("★ 기본 핵심 항목 (엔진·차속·연료·모터)")
-        it_def.setData(Qt.ItemDataRole.UserRole, {"kind": "builtin", "path": self.BUILTIN_KEY, "name": "기본 핵심 항목", "signals": builtin_sigs})
+        # 기본 내장 핵심 항목 ("CSV 이름 변경.xlsx" 전 항목 + 기본 핵심 시그널)
+        builtin_sigs = get_default_core_signals()
+        it_def = QListWidgetItem("★기본핵심항목")
+        it_def.setData(Qt.ItemDataRole.UserRole, {"kind": "builtin", "path": self.BUILTIN_KEY, "name": "★기본핵심항목", "signals": builtin_sigs})
         self.list_presets.addItem(it_def)
 
         # 루트 '핵심항목' 폴더의 저장된 목록 (.json, .txt)
@@ -1956,7 +2078,11 @@ class CorePresetDialog(QDialog):
             elif s.lower() in self._col_lower_map:
                 matched.append(self._col_lower_map[s.lower()])
             else:
-                missing.append(s)
+                bl = _extract_signal_basename(s).lower()
+                if bl and bl in self._col_basename_map:
+                    matched.extend(self._col_basename_map[bl])
+                else:
+                    missing.append(s)
 
         matched_set = set(matched)
         self._updating_channels = True
@@ -4719,6 +4845,7 @@ class BLFAnalyzerWindow(QMainWindow):
         if not header_cols:
             return
 
+        refresh_csv_rename_map()
         self._ensure_dbc_units_loaded()
         self.active_core_preset_signals = None
         self.time_col = detect_time_column(header_cols) or header_cols[0]
@@ -4728,10 +4855,7 @@ class BLFAnalyzerWindow(QMainWindow):
         self._updating_list = True
         self.list_signals.clear()
 
-        has_known_core = any(
-            (c in DEFAULT_CORE_SIGNALS or _extract_signal_basename(c) in DEFAULT_CORE_SIGNALS)
-            for c in self.csv_columns
-        )
+        has_known_core = any(is_default_core_signal(c) for c in self.csv_columns)
         for idx, col in enumerate(self.csv_columns):
             label = self._format_list_label(col)
             item = QListWidgetItem(label)
@@ -4739,7 +4863,7 @@ class BLFAnalyzerWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, col)
 
             if has_known_core:
-                checked = (col in DEFAULT_CORE_SIGNALS) or (_extract_signal_basename(col) in DEFAULT_CORE_SIGNALS)
+                checked = is_default_core_signal(col)
             else:
                 checked = idx < 4
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
