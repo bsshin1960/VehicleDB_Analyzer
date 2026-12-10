@@ -1211,10 +1211,10 @@ def refresh_csv_rename_map() -> str | None:
 
 
 def get_default_core_signals() -> list[str]:
-    """★기본핵심항목에 포함될 전체 시그널 목록('CSV 이름 변경.xlsx' 전 항목 + 기본 핵심)을 반환합니다."""
+    """★기본핵심항목에 포함될 전체 시그널 목록('CSV 이름 변경.xlsx' 전 항목)을 반환합니다."""
     out: list[str] = []
     seen_low: set[str] = set()
-    for s in list(CSV_RENAME_MAP.keys()) + list(DEFAULT_CORE_SIGNALS) + ["Vf_CANin_MotSpeed"]:
+    for s in list(CSV_RENAME_MAP.keys()) + list(DEFAULT_CORE_SIGNALS):
         sl = s.strip().lower()
         bl = _extract_signal_basename(s).lower()
         if sl in seen_low or (bl and bl in seen_low):
