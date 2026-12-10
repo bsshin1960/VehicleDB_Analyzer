@@ -4,9 +4,9 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 echo ============================================================
-echo  DataToChart.exe 폴더 배포형(OneDir) 빌드
-echo  - 실행 파일(.exe) 자체 크기가 매우 작고 초기 실행이 빠름
-echo  - 같은 폴더의 _internal 폴더와 함께 있어야 실행 가능
+echo  VehicleDB_Analyzer.exe 폴더 배포형 [OneDir] 빌드
+echo  - 출력 폴더: Create_onedir\VehicleDB_Analyzer.exe + _internal
+echo  - 실행 파일 크기가 작고 초기 실행 속도가 빠름
 echo ============================================================
 echo.
 
@@ -37,10 +37,12 @@ if errorlevel 1 (
   )
 )
 
-echo [빌드 시작] 기존 소스 폴더(DataToChart\)와 충돌하지 않도록 dist_onedir\DataToChart\ 에 생성합니다.
+echo [빌드 시작] 실행 중인 VehicleDB_Analyzer.exe가 있다면 먼저 닫아 주세요.
+if exist build_onedir_dist rmdir /s /q build_onedir_dist
+
 "%PY_CMD%" -m PyInstaller --noconfirm --clean --onedir --windowed ^
-  --name DataToChart ^
-  --distpath dist_onedir ^
+  --name VehicleDB_Analyzer ^
+  --distpath build_onedir_dist ^
   --workpath build_onedir ^
   --specpath build_onedir ^
   --exclude-module PySide6 ^
@@ -52,20 +54,23 @@ echo [빌드 시작] 기존 소스 폴더(DataToChart\)와 충돌하지 않도�
   --exclude-module IPython ^
   --exclude-module jupyter ^
   --exclude-module pytest ^
-  "DataToChart\blf_gui_app.py"
+  "blf_gui_app.py"
 
 if errorlevel 1 (
   echo.
-  echo [오류] DataToChart.exe (OneDir) 빌드에 실패했습니다.
+  echo [오류] VehicleDB_Analyzer.exe [OneDir] 빌드에 실패했습니다.
   pause
   exit /b 1
 )
 
+if exist Create_onedir rmdir /s /q Create_onedir
+move "build_onedir_dist\VehicleDB_Analyzer" "Create_onedir" >nul
+if exist build_onedir_dist rmdir /s /q build_onedir_dist
 if exist build_onedir rmdir /s /q build_onedir
 
 echo.
 echo ============================================================
-echo  빌드 완료: %~dp0dist_onedir\DataToChart\DataToChart.exe
-echo  (dist_onedir\DataToChart 폴더 전체를 함께 복사해야 실행됩니다.)
+echo  빌드 완료: %~dp0Create_onedir\VehicleDB_Analyzer.exe
+echo  [Create_onedir 폴더의 VehicleDB_Analyzer.exe 와 _internal 을 함께 보관하세요.]
 echo ============================================================
 pause

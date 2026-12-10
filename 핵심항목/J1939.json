@@ -1,0 +1,12 @@
+{
+  "name": "J1939",
+  "signals": [
+    "J1939_Dongyang_r2::CCVS1::PTOGovernorState",
+    "J1939_Dongyang_r2::CCVS1::ParkingBrakeSwitch",
+    "J1939_Dongyang_r2::CCVS1::WheelBasedVehicleSpeed[km/h]",
+    "J1939_Dongyang_r2::EEC2::AccelPedalPos1[%]",
+    "J1939_Dongyang_r2::EEC1::EngSpeed[rpm]",
+    "J1939_Dongyang_r2::LFE1::EngFuelRate[L/h]"
+  ],
+  "updated_at": "2026-12-11 05:02:59"
+}

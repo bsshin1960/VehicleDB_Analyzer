@@ -12,12 +12,18 @@ env/
 build/
 dist/
 *.exe
-DataToChart/_build_tmp/
-DataToChart/_dist_new/
+Create_onefile/
+Create_onedir/
+build_onefile/
+build_onedir/
+build_onedir_dist/
+_internal/
+_build_tmp/
+_dist_new/
 
 # Logs & local user settings
 *.log
-DataToChart/signal_names.json
+signal_names.json
 
 # OS / IDE
 .DS_Store

@@ -1,11 +1,7 @@
-PySide6>=6.6
-psycopg[binary]>=3.1
+PyQt6>=6.6
 pandas>=2.0
 matplotlib>=3.7
 openpyxl>=3.1
-reportlab>=4.0
-keyring>=24
-PyQt6>=6.6
 python-can>=4.3
 cantools>=39.0
 # ICS-VSBIO>=1.5 (선택: 미설치 환경에서도 DataToChart 내장 순수 Python VSB 엔진으로 동작)

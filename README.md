@@ -1,37 +1,32 @@
-# 차량 DB 관리자 & DataToChart 분석기 (`canlog`)
+# 차량 평가 데이터 분석기 (`VehicleDB_Analyzer`)
 
-특수차량 CAN 측정 데이터 폴더(`VehicleDB`)와 PostgreSQL(`vehicle2`) 데이터베이스를 함께 관리하고, VSB → BLF → CSV 변환 및 엑셀 차트·통계 요약·연료비/CO₂ 분석을 수행하는 Windows 데스크톱 프로그램입니다.
+VSB → BLF → CSV 변환 및 선택 시그널 엑셀 차트·통계 요약·연료비/CO₂ 분석을 수행하는 Windows 데스크톱 프로그램입니다.  
+이 폴더 단독으로 실행 및 EXE 빌드가 가능합니다.
 
 ## 구성
 
-- `VehicleDB_manager/`: 차량 DB 관리자 메인 프로그램 (PySide6 + PostgreSQL)
-- `DataToChart/blf_gui_app.py`: VSB → BLF → CSV 변환 및 선택 시그널 엑셀 차트·통계 요약·연료비/CO₂ 분석기 (PyQt6 + python-can + cantools + ICS-VSBIO)
-- `install.bat` / `run.bat` / `run_debug.bat`: Python 환경 패키지 설치 및 실행 스크립트
-- `build_exe.bat` / `VehicleDB.spec` / `run_app.py`: PyInstaller 실행 파일 빌드 설정
-- `프로그램 사용 설명서.pdf`: 사용 설명서
+- `blf_gui_app.py`: VSB → BLF → CSV 변환 및 엑셀 차트·통계 요약·연료비/CO₂ 분석기 메인 소스 (PyQt6 + python-can + cantools)
+- `CSV 이름 변경.xlsx`: CSV 시그널 한글 표시명 매핑 및 기본 핵심 항목 기준 파일
+- `핵심항목/`: 사용자 지정 핵심 시그널 프리셋 저장 폴더 (`.json` / `.txt`)
+- `requirements.txt`: Python 필수 패키지 목록
+- `build_exe_onedir.bat`: 폴더 배포형 실행 파일 빌드 (`Create_onedir\VehicleDB_Analyzer.exe`)
+- `build_exe_onefile.bat`: 단일 실행 파일 빌드 (`Create_onefile\VehicleDB_Analyzer.exe`)
+- `프로그램 사용 설명서.pdf` / `프로그램 사용 설명서.html`: 사용 설명서
 
 ## 설치 및 실행 (Python 3.10+)
 
 1. 필수 패키지 설치 (최초 1회):
    ```bat
-   install.bat
-   ```
-   또는:
-   ```bash
    pip install -r requirements.txt
    ```
 2. 프로그램 실행:
-   - 차량 DB 관리자: `run.bat` (또는 `python -m VehicleDB_manager`)
-   - DataToChart 단독 실행: `python DataToChart/blf_gui_app.py` (차량 DB 관리자 상단 메뉴 `[변환 → DataToChart]`에서도 실행 가능)
+   ```bat
+   python blf_gui_app.py
+   ```
 
-## EXE 실행 파일 빌드 (선택)
+## EXE 실행 파일 빌드
 
-- **차량 DB 관리자 (`VehicleDB.exe`)**:
-  ```bash
-  py -m pip install pyinstaller
-  py -m PyInstaller --noconfirm --clean --distpath . VehicleDB.spec
-  ```
-- **DataToChart 분석기 (`DataToChart.exe`)**:
-  ```bash
-  py -m PyInstaller --noconfirm --clean --onefile --windowed --name DataToChart --distpath . --exclude-module PySide6 --exclude-module shiboken6 --collect-submodules can.interfaces --collect-data cantools --collect-all ICS_VSBIO DataToChart/blf_gui_app.py
-  ```
+- **폴더 배포형 (`Create_onedir\VehicleDB_Analyzer.exe`, 초기 실행 빠름)**:
+  `build_exe_onedir.bat` 실행
+- **단일 파일형 (`Create_onefile\VehicleDB_Analyzer.exe`, 파일 1개 배포)**:
+  `build_exe_onefile.bat` 실행

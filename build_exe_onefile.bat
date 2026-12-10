@@ -4,9 +4,9 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 echo ============================================================
-echo  DataToChart.exe 단일 파일(OneFile) 빌드
-echo  - 실행 파일 1개(DataToChart.exe)만으로 단독 실행 가능
-echo  - 관련 라이브러리가 내장되어 파일 크기가 큼 (~92 MB)
+echo  VehicleDB_Analyzer.exe 단일 파일 [OneFile] 빌드
+echo  - 출력 폴더: Create_onefile\VehicleDB_Analyzer.exe
+echo  - 실행 파일 1개만으로 단독 실행 가능 (~92 MB)
 echo ============================================================
 echo.
 
@@ -37,10 +37,12 @@ if errorlevel 1 (
   )
 )
 
-echo [빌드 시작] 실행 중인 DataToChart.exe가 있다면 먼저 닫아 주세요.
+echo [빌드 시작] 실행 중인 VehicleDB_Analyzer.exe가 있다면 먼저 닫아 주세요.
+if not exist Create_onefile mkdir Create_onefile
+
 "%PY_CMD%" -m PyInstaller --noconfirm --clean --onefile --windowed ^
-  --name DataToChart ^
-  --distpath . ^
+  --name VehicleDB_Analyzer ^
+  --distpath Create_onefile ^
   --workpath build_onefile ^
   --specpath build_onefile ^
   --exclude-module PySide6 ^
@@ -52,11 +54,11 @@ echo [빌드 시작] 실행 중인 DataToChart.exe가 있다면 먼저 닫아 �
   --exclude-module IPython ^
   --exclude-module jupyter ^
   --exclude-module pytest ^
-  "DataToChart\blf_gui_app.py"
+  "blf_gui_app.py"
 
 if errorlevel 1 (
   echo.
-  echo [오류] DataToChart.exe (OneFile) 빌드에 실패했습니다.
+  echo [오류] VehicleDB_Analyzer.exe [OneFile] 빌드에 실패했습니다.
   pause
   exit /b 1
 )
@@ -65,7 +67,7 @@ if exist build_onefile rmdir /s /q build_onefile
 
 echo.
 echo ============================================================
-echo  빌드 완료: %~dp0DataToChart.exe
-echo  (이 파일 1개만 있으면 다른 PC에서도 단독 실행 가능합니다.)
+echo  빌드 완료: %~dp0Create_onefile\VehicleDB_Analyzer.exe
+echo  [이 파일 1개만 있으면 다른 PC에서도 단독 실행 가능합니다.]
 echo ============================================================
 pause
