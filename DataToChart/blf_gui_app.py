@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-차량 평가 BLF → CSV · 선택 항목 엑셀(.xlsx) · 그래프 분석기 (PyQt6 V0.2)
+차량 평가 BLF → CSV · 선택 항목 엑셀(.xlsx) · 그래프 분석기 (PyQt6 V0.3)
 - BLF 파일 불러오기 / 드래그 앤 드롭 -> DBC 자동 매칭 -> 동일 폴더·동일 이름 .csv 저장
 - CSV 파일에서 원하는 차량 데이터(시그널)를 검색·선택 -> 클릭 한 번으로 동일 이름 .xlsx 생성 + 엑셀 차트 & 앱 내 그래프 표시
 """
@@ -1875,7 +1875,7 @@ class CorePresetDialog(QDialog):
 
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(6)
-        self.btn_chk_visible = QPushButton("표시 전체 선택")
+        self.btn_chk_visible = QPushButton("전체 선택")
         self.btn_chk_visible.clicked.connect(lambda: self._set_visible_checked(True))
         self.btn_unchk_all = QPushButton("전체 해제")
         self.btn_unchk_all.clicked.connect(lambda: self._set_all_checked(False))
@@ -2033,14 +2033,30 @@ class CorePresetDialog(QDialog):
                 return stem, []
         return stem, []
 
+    def _count_matched_signals(self, signals: list[str]) -> int:
+        if not self.csv_columns:
+            return len(signals)
+        matched_set: set[str] = set()
+        for s in signals:
+            if s in self.csv_columns:
+                matched_set.add(s)
+            elif s.lower() in self._col_lower_map:
+                matched_set.add(self._col_lower_map[s.lower()])
+            else:
+                bl = _extract_signal_basename(s).lower()
+                if bl and bl in self._col_basename_map:
+                    matched_set.update(self._col_basename_map[bl])
+        return len(matched_set)
+
     def _reload_presets(self, select_path: str | None = None):
         os.makedirs(self.presets_dir, exist_ok=True)
         refresh_csv_rename_map()
         self.list_presets.clear()
 
-        # 기본 내장 핵심 항목 ("CSV 이름 변경.xlsx" 전 항목 + 기본 핵심 시그널)
+        # 기본 내장 핵심 항목 ("CSV 이름 변경.xlsx" 전 항목)
         builtin_sigs = get_default_core_signals()
-        it_def = QListWidgetItem("★기본핵심항목")
+        builtin_cnt = self._count_matched_signals(builtin_sigs)
+        it_def = QListWidgetItem(f"★기본핵심항목 ({builtin_cnt}개)")
         it_def.setData(Qt.ItemDataRole.UserRole, {"kind": "builtin", "path": self.BUILTIN_KEY, "name": "★기본핵심항목", "signals": builtin_sigs})
         self.list_presets.addItem(it_def)
 
@@ -2053,7 +2069,7 @@ class CorePresetDialog(QDialog):
         target_row = -1
         for fp in files:
             name, sigs = self._read_preset_file(fp)
-            it = QListWidgetItem(f"• {name}  ({len(sigs)}개)")
+            it = QListWidgetItem(f"• {name} ({len(sigs)}개)")
             it.setToolTip(fp)
             it.setData(Qt.ItemDataRole.UserRole, {"kind": "file", "path": fp, "name": name, "signals": sigs})
             self.list_presets.addItem(it)
@@ -3495,7 +3511,7 @@ class CSVToExcelChartWorker(QThread):
 # =============================================================================
 # 메인 PyQt6 윈도우
 # =============================================================================
-APP_VERSION = "V0.2"
+APP_VERSION = "V0.3"
 COPYRIGHT_TEXT = "Copyright @ 2026 알오씨오토시스템(주) All rights reserved."
 
 
@@ -3858,20 +3874,16 @@ class BLFAnalyzerWindow(QMainWindow):
         l_lay.addLayout(search_row)
 
         quick_row = QHBoxLayout()
-        self.btn_sel_core = QPushButton("핵심 항목")
+        self.btn_sel_core = QPushButton("항목 선택")
         self.btn_sel_core.setToolTip("CSV 채널 선택·임의 이름 저장(루트 핵심항목 폴더) 및 저장된 목록 불러오기")
         self.btn_sel_core.clicked.connect(self._select_core_signals)
-        self.btn_sel_all = QPushButton("표시 항목 전체")
+        self.btn_sel_all = QPushButton("전체 선택")
         self.btn_sel_all.clicked.connect(lambda: self._set_visible_checked(True))
         self.btn_sel_none = QPushButton("전체 해제")
         self.btn_sel_none.clicked.connect(lambda: self._set_all_checked(False))
-        self.btn_edit_name = QPushButton("한글명 편집")
-        self.btn_edit_name.setToolTip("선택한 항목의 한글 이름을 직접 수정 (더블클릭으로도 가능)")
-        self.btn_edit_name.clicked.connect(self._edit_current_signal_name)
         quick_row.addWidget(self.btn_sel_core)
         quick_row.addWidget(self.btn_sel_all)
         quick_row.addWidget(self.btn_sel_none)
-        quick_row.addWidget(self.btn_edit_name)
         l_lay.addLayout(quick_row)
 
         # 체크박스 시그널 리스트
@@ -4249,7 +4261,7 @@ class BLFAnalyzerWindow(QMainWindow):
             self.rb_100ms, self.rb_500ms, self.rb_1s, self.rb_raw,
             self.btn_run_csv,
             self.ed_csv, self.btn_browse_csv, self.btn_browse_csv_dir,
-            self.ed_search, self.btn_sel_core, self.btn_sel_all, self.btn_sel_none, self.btn_edit_name,
+            self.ed_search, self.btn_sel_core, self.btn_sel_all, self.btn_sel_none,
             self.list_signals,
             self.rb_agg_0_1s, self.rb_agg_0_5s, self.rb_agg_1s, self.rb_agg_5s, self.rb_agg_10s, self.rb_agg_raw,
             self.chk_dual, self.cb_dual_1, self.cb_dual_2,
@@ -4437,8 +4449,31 @@ class BLFAnalyzerWindow(QMainWindow):
                 return parent
         return self.script_dir
 
+    def _default_vehicle_db_dir(self) -> str:
+        """1단계 VSB 기본 검색 폴더(인접 VehicleDB 폴더 우선, 없으면 G:\\Cowork\\Database\\VehicleDB → script_dir)를 반환합니다."""
+        candidates = []
+        bases = [self.script_dir]
+        if getattr(sys, "frozen", False):
+            bases.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
+        for base in bases:
+            cur = os.path.abspath(base)
+            for _ in range(3):
+                candidates.append(os.path.join(cur, "VehicleDB"))
+                parent = os.path.dirname(cur)
+                if not parent or parent == cur:
+                    break
+                cur = parent
+        candidates.append(r"G:\Cowork\Database\VehicleDB")
+        for path in candidates:
+            if path and os.path.isdir(path):
+                return os.path.abspath(path)
+        return self.script_dir
+
     def _vsb_start_dir(self) -> str:
-        return self._dir_from_edit(self.ed_vsb)
+        cur = self.ed_vsb.text().strip()
+        if cur:
+            return self._dir_from_edit(self.ed_vsb)
+        return self._default_vehicle_db_dir()
 
     def _blf_start_dir(self) -> str:
         return self._dir_from_edit(self.ed_blf)
