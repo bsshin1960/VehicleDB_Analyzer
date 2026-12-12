@@ -3650,6 +3650,8 @@ class BLFAnalyzerWindow(QMainWindow):
         )
         self._cloud_last_ts: float = self._read_cloud_selection_ts()
         self._cloud_upload_worker: QThread | None = None
+        self._cloud_upload_queue: list[tuple[list[str], str, dict | None]] = []
+        self._last_merge_cloud_sync: dict | None = None
         self._cloud_watch_timer = QTimer(self)
         self._cloud_watch_timer.setInterval(500)
         self._cloud_watch_timer.timeout.connect(self._poll_cloud_selection)
@@ -5262,6 +5264,10 @@ class BLFAnalyzerWindow(QMainWindow):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         vsb_paths, out_vsb = dlg.get_result()
+        self._last_merge_cloud_sync = (
+            self._find_cloud_sync_for_path(out_vsb)
+            or (self._find_cloud_sync_for_path(vsb_paths[0]) if vsb_paths else None)
+        )
 
         self.tabs.setCurrentIndex(2)  # 실행 로그 탭 표시
         self.set_busy(True)
@@ -5276,6 +5282,17 @@ class BLFAnalyzerWindow(QMainWindow):
         self.set_busy(False)
         self._set_vsb(out_vsb)
         self.show_toast(f"VSB {file_count}개 파일 병합 완료 ({out_mb:.1f} MB)", 3500)
+        if out_vsb:
+            sync_info = self._find_cloud_sync_for_path(out_vsb) or self._last_merge_cloud_sync
+            if sync_info:
+                # 병합 파일이 저장된 폴더도 클라우드 동기화 대상에 연결하여 이후 1~3단계까지 동일 드라이브 폴더로 유지
+                if not self._find_cloud_sync_for_path(out_vsb):
+                    self._register_cloud_sync(
+                        os.path.dirname(os.path.abspath(out_vsb)),
+                        sync_info["drive_folder_id"],
+                        sync_info["drive_display_path"],
+                    )
+                self._upload_outputs_to_cloud_if_needed([out_vsb], "병합 VSB", fallback_sync=sync_info)
 
     # ---------- 클라우드 탐색기 실행 ----------
     def _find_cloud_explorer_exe(self) -> str:
@@ -5431,10 +5448,16 @@ class BLFAnalyzerWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def _upload_outputs_to_cloud_if_needed(self, output_files: list[str], step_label: str):
-        if not output_files:
+    def _upload_outputs_to_cloud_if_needed(
+        self,
+        output_files: list[str],
+        step_label: str,
+        fallback_sync: dict | None = None,
+    ):
+        valid_files = [p for p in (output_files or []) if p and os.path.isfile(p)]
+        if not valid_files:
             return
-        sync_info = self._find_cloud_sync_for_path(output_files[0])
+        sync_info = self._find_cloud_sync_for_path(valid_files[0]) or fallback_sync
         if not sync_info:
             return
         exe_path = self._find_cloud_explorer_exe()
@@ -5442,11 +5465,27 @@ class BLFAnalyzerWindow(QMainWindow):
             self.log("[클라우드 자동 저장 오류] CloudExplorer.exe를 찾을 수 없어 업로드를 건너뜁니다.")
             return
 
+        self._cloud_upload_queue.append((valid_files, step_label, sync_info))
+        if self._cloud_upload_worker is None or not self._cloud_upload_worker.isRunning():
+            self._start_next_cloud_upload()
+
+    def _start_next_cloud_upload(self):
+        if not self._cloud_upload_queue:
+            return
+        exe_path = self._find_cloud_explorer_exe()
+        if not exe_path:
+            self._cloud_upload_queue.clear()
+            return
+        files, step_label, sync_info = self._cloud_upload_queue.pop(0)
+        if not sync_info:
+            self._start_next_cloud_upload()
+            return
+
         self._cloud_upload_worker = CloudUploadWorker(
             exe_path=exe_path,
             drive_folder_id=sync_info["drive_folder_id"],
             local_root=sync_info["local_root"],
-            files=output_files,
+            files=files,
             drive_display_path=sync_info["drive_display_path"],
             step_label=step_label,
         )
@@ -5461,6 +5500,7 @@ class BLFAnalyzerWindow(QMainWindow):
             f"☁️ 구글 드라이브 동일 폴더에 {step_label} {uploaded_count}개 자동 저장 완료!",
             4000,
         )
+        self._start_next_cloud_upload()
 
     def _on_cloud_upload_failed(self, err_msg: str):
         self.log(f"[클라우드 자동 저장 실패] {err_msg}")
@@ -5469,6 +5509,7 @@ class BLFAnalyzerWindow(QMainWindow):
             "클라우드 자동 저장 실패",
             f"로컬 변환은 완료되었으나 구글 드라이브 업로드 중 오류가 발생했습니다:\n\n{err_msg}",
         )
+        self._start_next_cloud_upload()
 
     # ---------- ① VSB -> BLF 실행 ----------
     def _run_step0_blf(self):
@@ -5700,8 +5741,11 @@ class BLFAnalyzerWindow(QMainWindow):
                 )
             else:
                 self.show_toast(f"CSV {len(out_xlsxs)}개 파일 → 엑셀 일괄 변환 완료", 3500)
+            self._upload_outputs_to_cloud_if_needed(out_xlsxs, "엑셀(차트·통계)")
         else:
             self.show_toast("엑셀 그래프 생성 완료", 3000)
+            if self.xlsx_path:
+                self._upload_outputs_to_cloud_if_needed([self.xlsx_path], "엑셀(차트·통계)")
 
     def _on_worker_error(self, err_msg: str):
         self.set_busy(False)
@@ -6194,6 +6238,7 @@ class BLFAnalyzerWindow(QMainWindow):
             wb.save(self.xlsx_path)
             self.log(f"  => 엑셀 '{sheet_name}' 시트 저장 완료: {self.xlsx_path}")
             self.show_toast("엑셀 파일이 업데이트되었음", 3000)
+            self._upload_outputs_to_cloud_if_needed([self.xlsx_path], "엑셀(연료비·CO2분석)")
         except Exception as e:
             QMessageBox.critical(self, "저장 오류", f"엑셀 저장 중 오류가 발생했습니다:\n{e}")
 
