@@ -11,7 +11,9 @@ import sys
 import json
 import math
 import glob
+import shutil
 import struct
+import tempfile
 from datetime import datetime
 from collections import Counter
 
@@ -3509,6 +3511,98 @@ class CSVToExcelChartWorker(QThread):
 
 
 # =============================================================================
+# 클라우드 자동 업로드 워커 (CloudExplorer.exe 헤드리스 CLI 호출)
+# =============================================================================
+class CloudUploadWorker(QThread):
+    progress = pyqtSignal(str, int)
+    log_msg = pyqtSignal(str)
+    finished_ok = pyqtSignal(int, str, str)  # uploaded_count, drive_display_path, step_label
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        exe_path: str,
+        drive_folder_id: str,
+        local_root: str,
+        files: list[str],
+        drive_display_path: str,
+        step_label: str,
+    ):
+        super().__init__()
+        self.exe_path = exe_path
+        self.drive_folder_id = drive_folder_id
+        self.local_root = local_root
+        self.files = list(files)
+        self.drive_display_path = drive_display_path
+        self.step_label = step_label
+
+    def run(self):
+        tmp_dir = ""
+        try:
+            import subprocess
+
+            tmp_dir = tempfile.mkdtemp(prefix="vdb_cloud_up_")
+            manifest_path = os.path.join(tmp_dir, "manifest.json")
+            result_path = os.path.join(tmp_dir, "result.json")
+            payload = {
+                "drive_folder_id": self.drive_folder_id,
+                "local_root": self.local_root,
+                "files": self.files,
+                "result_path": result_path,
+            }
+            with open(manifest_path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+
+            self.progress.emit(
+                f"☁️ 구글 드라이브 동일 폴더에 {self.step_label} {len(self.files)}개 업로드 중...",
+                95,
+            )
+            self.log_msg.emit(
+                f"[클라우드 자동 저장] {len(self.files)}개 {self.step_label} 파일 → "
+                f"{self.drive_display_path or self.drive_folder_id} 업로드 시작..."
+            )
+
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            proc = subprocess.run(
+                [self.exe_path, "--upload-manifest", manifest_path],
+                cwd=os.path.dirname(self.exe_path),
+                capture_output=True,
+                text=True,
+                creationflags=creationflags,
+            )
+
+            if os.path.isfile(result_path):
+                with open(result_path, "r", encoding="utf-8") as fh:
+                    res = json.load(fh)
+                if res.get("ok"):
+                    uploaded = int(res.get("uploaded", len(self.files)))
+                    self.progress.emit(
+                        f"☁️ 구글 드라이브 업로드 완료 ({uploaded}개 {self.step_label})",
+                        100,
+                    )
+                    self.log_msg.emit(
+                        f"[클라우드 자동 저장 완료] {uploaded}개 {self.step_label} 파일이 "
+                        f"구글 드라이브({self.drive_display_path or self.drive_folder_id})에 저장되었습니다."
+                    )
+                    self.finished_ok.emit(uploaded, self.drive_display_path, self.step_label)
+                    return
+                err_msg = res.get("error") or f"업로드 실패 (종료 코드 {proc.returncode})"
+                self.failed.emit(err_msg)
+                return
+
+            if proc.returncode == 0:
+                self.finished_ok.emit(len(self.files), self.drive_display_path, self.step_label)
+            else:
+                err_txt = (proc.stderr or proc.stdout or f"종료 코드 {proc.returncode}").strip()
+                self.failed.emit(f"클라우드 업로드 실패: {err_txt}")
+        except Exception as exc:
+            self.failed.emit(f"클라우드 업로드 오류: {exc}")
+        finally:
+            if tmp_dir and os.path.isdir(tmp_dir):
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# =============================================================================
 # 메인 PyQt6 윈도우
 # =============================================================================
 APP_VERSION = "V0.3"
@@ -3548,6 +3642,18 @@ class BLFAnalyzerWindow(QMainWindow):
         self.custom_names_path = os.path.join(self.script_dir, "signal_names.json")
         self.custom_names: dict[str, str] = self._load_custom_names()
         self.last_fuel_metrics: dict | None = None
+
+        # Cloud Explorer 연동 상태 (로컬 작업 폴더 ↔ 구글 드라이브 폴더 ID 매핑)
+        self._cloud_sync_map: dict[str, dict] = {}
+        self._cloud_select_file = os.path.join(
+            tempfile.gettempdir(), "VehicleDB_Analyzer_cloud_selection.json"
+        )
+        self._cloud_last_ts: float = self._read_cloud_selection_ts()
+        self._cloud_upload_worker: QThread | None = None
+        self._cloud_watch_timer = QTimer(self)
+        self._cloud_watch_timer.setInterval(500)
+        self._cloud_watch_timer.timeout.connect(self._poll_cloud_selection)
+        self._cloud_watch_timer.start()
 
         self._apply_global_style()
         self._build_ui()
@@ -5210,15 +5316,159 @@ class BLFAnalyzerWindow(QMainWindow):
         try:
             import subprocess
             exe_dir = os.path.dirname(exe_path)
-            subprocess.Popen([exe_path], cwd=exe_dir)
+            subprocess.Popen([exe_path, "--select-output", self._cloud_select_file], cwd=exe_dir)
             self.set_status(f"클라우드 탐색기 실행: {exe_path}")
-            self.show_toast("클라우드 탐색기(CloudExplorer.exe)를 실행했습니다.", 2500)
+            self.show_toast("클라우드 탐색기에서 폴더/파일을 선택한 뒤 [✔ 선택] 버튼을 누르세요.", 3500)
         except Exception as e:
             QMessageBox.critical(
                 self,
                 "클라우드 실행 오류",
                 f"CloudExplorer.exe 실행 중 오류가 발생했습니다:\n{e}",
             )
+
+    def _read_cloud_selection_ts(self) -> float:
+        try:
+            if os.path.isfile(self._cloud_select_file):
+                with open(self._cloud_select_file, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                return float(data.get("timestamp", 0.0) or 0.0)
+        except Exception:
+            pass
+        return 0.0
+
+    def _poll_cloud_selection(self):
+        if not os.path.isfile(self._cloud_select_file):
+            return
+        try:
+            with open(self._cloud_select_file, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except Exception:
+            return
+        ts = float(payload.get("timestamp", 0.0) or 0.0)
+        if ts <= self._cloud_last_ts:
+            return
+        self._cloud_last_ts = ts
+        self._apply_cloud_selection(payload)
+
+    def _register_cloud_sync(self, local_root: str, drive_folder_id: str, drive_display_path: str):
+        if not local_root or not drive_folder_id:
+            return
+        norm_root = os.path.normcase(os.path.abspath(local_root))
+        self._cloud_sync_map[norm_root] = {
+            "local_root": os.path.abspath(local_root),
+            "drive_folder_id": drive_folder_id,
+            "drive_display_path": drive_display_path or drive_folder_id,
+        }
+
+    def _find_cloud_sync_for_path(self, file_path: str) -> dict | None:
+        if not file_path or not self._cloud_sync_map:
+            return None
+        norm_target = os.path.normcase(os.path.abspath(file_path))
+        best_match: dict | None = None
+        best_len = -1
+        for norm_root, info in self._cloud_sync_map.items():
+            if norm_target == norm_root or norm_target.startswith(norm_root + os.sep):
+                if len(norm_root) > best_len:
+                    best_len = len(norm_root)
+                    best_match = info
+        return best_match
+
+    def _apply_cloud_selection(self, payload: dict):
+        local_path = str(payload.get("local_path") or "").strip()
+        local_root = str(payload.get("local_root") or local_path).strip()
+        is_folder = bool(payload.get("is_folder"))
+        drive_folder_id = str(payload.get("drive_folder_id") or "").strip()
+        drive_display_path = str(payload.get("drive_display_path") or "").strip()
+
+        if not local_path or not os.path.exists(local_path):
+            return
+
+        self._register_cloud_sync(local_root, drive_folder_id, drive_display_path)
+
+        applied_desc = ""
+        if is_folder and os.path.isdir(local_path):
+            vsb_files = _find_vsb_files_in_dir(local_path)
+            blf_files = _find_blf_files_in_dir(local_path)
+            if vsb_files:
+                self._set_vsb_dir(local_path)
+                applied_desc = f"VSB 폴더 ({len(vsb_files)}개)"
+                if blf_files:
+                    self._set_blf_dir(local_path)
+                    applied_desc += f" + BLF 폴더 ({len(blf_files)}개)"
+            elif blf_files:
+                self._set_blf_dir(local_path)
+                applied_desc = f"BLF 폴더 ({len(blf_files)}개)"
+            else:
+                self._set_vsb_dir(local_path)
+                applied_desc = "폴더"
+        elif os.path.isfile(local_path):
+            ext = os.path.splitext(local_path)[1].lower()
+            if ext == ".vsb":
+                self._set_vsb(local_path)
+                applied_desc = "VSB 파일"
+            elif ext == ".blf":
+                self._set_blf(local_path)
+                applied_desc = "BLF 파일"
+            elif ext == ".csv":
+                self._set_csv(local_path, load_cols=True)
+                applied_desc = "CSV 파일"
+            else:
+                self._set_vsb(local_path)
+                applied_desc = "파일"
+
+        self.log(
+            f"[클라우드 선택] {applied_desc} 입력 완료: {drive_display_path or os.path.basename(local_path)}\n"
+            f"  → 로컬 작업 경로: {local_path}\n"
+            f"  → 변환 실행 시 출력 파일이 동일 구글 드라이브 폴더에 자동 저장됩니다."
+        )
+        self.set_status(f"☁️ 클라우드 선택 완료: {drive_display_path or os.path.basename(local_path)}")
+        self.show_toast(
+            f"☁️ 클라우드 {applied_desc} 입력 완료 (실행 시 동일 구글 드라이브 폴더에 자동 저장)",
+            4000,
+        )
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _upload_outputs_to_cloud_if_needed(self, output_files: list[str], step_label: str):
+        if not output_files:
+            return
+        sync_info = self._find_cloud_sync_for_path(output_files[0])
+        if not sync_info:
+            return
+        exe_path = self._find_cloud_explorer_exe()
+        if not exe_path:
+            self.log("[클라우드 자동 저장 오류] CloudExplorer.exe를 찾을 수 없어 업로드를 건너뜁니다.")
+            return
+
+        self._cloud_upload_worker = CloudUploadWorker(
+            exe_path=exe_path,
+            drive_folder_id=sync_info["drive_folder_id"],
+            local_root=sync_info["local_root"],
+            files=output_files,
+            drive_display_path=sync_info["drive_display_path"],
+            step_label=step_label,
+        )
+        self._cloud_upload_worker.progress.connect(self.set_status)
+        self._cloud_upload_worker.log_msg.connect(self.log)
+        self._cloud_upload_worker.finished_ok.connect(self._on_cloud_upload_done)
+        self._cloud_upload_worker.failed.connect(self._on_cloud_upload_failed)
+        self._cloud_upload_worker.start()
+
+    def _on_cloud_upload_done(self, uploaded_count: int, drive_display_path: str, step_label: str):
+        self.show_toast(
+            f"☁️ 구글 드라이브 동일 폴더에 {step_label} {uploaded_count}개 자동 저장 완료!",
+            4000,
+        )
+
+    def _on_cloud_upload_failed(self, err_msg: str):
+        self.log(f"[클라우드 자동 저장 실패] {err_msg}")
+        QMessageBox.warning(
+            self,
+            "클라우드 자동 저장 실패",
+            f"로컬 변환은 완료되었으나 구글 드라이브 업로드 중 오류가 발생했습니다:\n\n{err_msg}",
+        )
 
     # ---------- ① VSB -> BLF 실행 ----------
     def _run_step0_blf(self):
@@ -5275,6 +5525,8 @@ class BLFAnalyzerWindow(QMainWindow):
                 self.show_toast(f"VSB {len(out_blfs)}개 파일 → BLF 일괄 변환 완료", 3500)
         else:
             self.show_toast("BLF 파일로 변환 완료", 3000)
+        if out_blfs:
+            self._upload_outputs_to_cloud_if_needed(out_blfs, "BLF")
 
     # ---------- ② BLF -> CSV 실행 ----------
     def _run_step1_csv(self):
@@ -5355,6 +5607,8 @@ class BLFAnalyzerWindow(QMainWindow):
                 self.show_toast(f"BLF {len(out_csvs)}개 파일 → CSV 일괄 변환 완료", 3500)
         else:
             self.show_toast("CSV 파일로 변환 완료", 3000)
+        if out_csvs:
+            self._upload_outputs_to_cloud_if_needed(out_csvs, "CSV")
 
     # ---------- ② CSV -> 선택 항목 엑셀 생성 + 그래프 그리기 ----------
     def _run_step2_excel_and_chart(self):

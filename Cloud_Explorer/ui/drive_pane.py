@@ -133,6 +133,7 @@ class DriveExplorerPane(QWidget):
     new_folder_requested = Signal()
     upload_button_requested = Signal()
     download_button_requested = Signal()
+    select_button_requested = Signal()
     rename_requested = Signal(object)                # DriveEntry
     delete_requested = Signal(list)                  # list[DriveEntry]
     extract_zip_in_cloud_requested = Signal(object)  # DriveEntry (.zip -> 클라우드에 풀기)
@@ -185,10 +186,17 @@ class DriveExplorerPane(QWidget):
         self.btn_download.setEnabled(False)
         self.btn_download.clicked.connect(self.download_button_requested.emit)
 
+        self.btn_select = QPushButton("✔ 선택")
+        self.btn_select.setObjectName("SelectBtn")
+        self.btn_select.setToolTip("선택한 폴더 또는 파일을 차량 평가 데이터 분석기에 입력합니다")
+        self.btn_select.setEnabled(False)
+        self.btn_select.clicked.connect(self.select_button_requested.emit)
+
         action_row.addWidget(self.btn_root)
         action_row.addWidget(self.btn_new_folder)
         action_row.addWidget(self.btn_upload)
         action_row.addWidget(self.btn_download)
+        action_row.addWidget(self.btn_select)
         action_row.addStretch(1)
         lay.addLayout(action_row)
 
@@ -257,6 +265,7 @@ class DriveExplorerPane(QWidget):
     def set_path_text(self, text: str, can_go_up: bool) -> None:
         self.path_lbl.setText(text)
         self.btn_up.setEnabled(can_go_up)
+        self.btn_select.setEnabled(len(self.selected_entries()) > 0 or can_go_up)
 
     def set_entries(self, entries: list[DriveEntry], clear_filter: bool = True) -> None:
         self._entries = list(entries)
@@ -276,6 +285,9 @@ class DriveExplorerPane(QWidget):
         if busy:
             self.btn_up.setEnabled(False)
             self.btn_download.setEnabled(False)
+            self.btn_select.setEnabled(False)
+        else:
+            self._on_selection_changed()
 
     def _render_entries(self) -> None:
         kw = self.search_edit.text().strip().lower()
@@ -309,6 +321,7 @@ class DriveExplorerPane(QWidget):
     def _on_selection_changed(self) -> None:
         sel = self.selected_entries()
         self.btn_download.setEnabled(len(sel) > 0)
+        self.btn_select.setEnabled(len(sel) > 0 or self.btn_up.isEnabled())
         self.selection_changed.emit(len(sel))
 
     def _on_double_click(self, row: int, _col: int) -> None:

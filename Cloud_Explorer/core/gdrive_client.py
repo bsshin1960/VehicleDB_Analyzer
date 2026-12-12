@@ -1406,3 +1406,79 @@ class GoogleDriveClient:
         if progress_cb:
             progress_cb(100, f"✅ {done_files:,}개 파일 업로드 완료 ({format_size(done_bytes)})")
         return done_files
+
+    def get_parent_folder_id(self, file_id: str) -> Optional[str]:
+        """파일/폴더 ID의 첫 번째 상위(부모) 폴더 ID를 조회한다."""
+        if not file_id:
+            return None
+        try:
+            meta = self._call_with_retry(
+                lambda: self._service.files()
+                .get(fileId=file_id, fields="parents", supportsAllDrives=True)
+                .execute()
+            )
+            parents = meta.get("parents") or []
+            return parents[0] if parents else None
+        except Exception:
+            return None
+
+    def ensure_subfolder_path(self, root_folder_id: str, rel_sub_dir: str) -> str:
+        """root_folder_id 아래에 rel_sub_dir(예: 'sub/dir') 경로가 존재하도록 보장하고 최종 폴더 ID를 반환한다."""
+        norm = (rel_sub_dir or "").replace("\\", "/").strip("/")
+        if not norm or norm == ".":
+            return root_folder_id
+        cur_id = root_folder_id
+        for part in norm.split("/"):
+            part = part.strip()
+            if not part or part == ".":
+                continue
+            escaped = part.replace("\\", "\\\\").replace("'", "\\'")
+            found = self._call_with_retry(
+                lambda cid=cur_id, esc=escaped: self._service.files()
+                .list(
+                    q=(
+                        f"'{cid}' in parents and name = '{esc}' "
+                        f"and mimeType = '{FOLDER_MIME}' and trashed = false"
+                    ),
+                    fields="files(id)",
+                    pageSize=1,
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+                .execute()
+            ).get("files", [])
+            if found:
+                cur_id = found[0]["id"]
+            else:
+                cur_id = self.create_folder(part, cur_id)
+        return cur_id
+
+    def upload_files_to_folder_with_relpaths(
+        self,
+        file_items: list[tuple[str, str]],
+        root_folder_id: str,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> int:
+        """(local_file_path, rel_sub_dir) 목록을 root_folder_id 아래 동일 상대 경로에 업로드(덮어쓰기)한다."""
+        valid_items = [(lf, rel) for lf, rel in file_items if lf and os.path.isfile(lf)]
+        if not valid_items:
+            return 0
+        folder_cache: dict[str, str] = {"": root_folder_id}
+        total = len(valid_items)
+        uploaded = 0
+        for idx, (local_file, rel_sub_dir) in enumerate(valid_items, start=1):
+            norm_rel = (rel_sub_dir or "").replace("\\", "/").strip("/")
+            if norm_rel == ".":
+                norm_rel = ""
+            if norm_rel not in folder_cache:
+                folder_cache[norm_rel] = self.ensure_subfolder_path(root_folder_id, norm_rel)
+            target_fid = folder_cache[norm_rel]
+            fname = os.path.basename(local_file)
+            if progress_cb:
+                pct = int(((idx - 1) / max(1, total)) * 100)
+                progress_cb(pct, f"구글 드라이브 업로드 중 ({idx}/{total}): {fname}")
+            self.upload_file(local_file, target_fid, filename=fname, skip_lookup=False)
+            uploaded += 1
+        if progress_cb:
+            progress_cb(100, f"구글 드라이브 업로드 완료 ({uploaded}/{total}개)")
+        return uploaded

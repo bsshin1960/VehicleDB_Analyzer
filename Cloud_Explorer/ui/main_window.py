@@ -1,7 +1,10 @@
 """메인 윈도우: 초보자 친화적 듀얼 탐색기 (왼쪽: 내 PC / 오른쪽: 구글 드라이브)."""
 from __future__ import annotations
 
+import json
 import os
+import tempfile
+import time
 from typing import Optional
 
 from PySide6.QtCore import Qt
@@ -22,7 +25,14 @@ from PySide6.QtWidgets import (
 )
 
 from core.archive_utils import extract_zip_safe
-from core.gdrive_client import DriveEntry, GoogleDriveClient, format_size, is_dir_writable
+from core.gdrive_client import (
+    FOLDER_MIME,
+    DriveEntry,
+    GoogleDriveClient,
+    format_size,
+    is_dir_writable,
+    sanitize_filename,
+)
 from core.workers import TaskWorker
 from ui.drive_pane import DriveExplorerPane
 from ui.local_pane import LocalExplorerPane
@@ -137,6 +147,23 @@ QPushButton:disabled {
     border-color: #7DD3FC;
     color: #0369A1;
 }
+#SelectBtn {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: 1px solid #1D4ED8;
+    padding: 4px 12px;
+    font-size: 8.8pt;
+    font-weight: 700;
+}
+#SelectBtn:hover {
+    background-color: #1D4ED8;
+    border-color: #1E40AF;
+}
+#SelectBtn:disabled {
+    background-color: #CBD5E1;
+    color: #F8FAFC;
+    border-color: #CBD5E1;
+}
 #TogglePaneBtn {
     background-color: #1B3654;
     color: #FFFFFF;
@@ -210,12 +237,15 @@ QHeaderView::section {
 class CloudExplorerWindow(QMainWindow):
     """내 PC ↔ 구글 드라이브 간편 업로드/다운로드 메인 창."""
 
-    def __init__(self):
+    def __init__(self, select_output_path: Optional[str] = None):
         super().__init__()
         self.setWindowTitle("Cloud Explorer")
         self.resize(1360, 800)
         self.setStyleSheet(APP_STYLESHEET)
 
+        self._select_output_path: str = select_output_path or os.path.join(
+            tempfile.gettempdir(), "VehicleDB_Analyzer_cloud_selection.json"
+        )
         self._client: Optional[GoogleDriveClient] = None
         self._worker: Optional[TaskWorker] = None
         self._info_worker: Optional[TaskWorker] = None
@@ -346,6 +376,7 @@ class CloudExplorerWindow(QMainWindow):
         self.drive_pane.new_folder_requested.connect(self._create_drive_folder)
         self.drive_pane.upload_button_requested.connect(self._upload_via_file_dialog)
         self.drive_pane.download_button_requested.connect(self._download_via_dialog)
+        self.drive_pane.select_button_requested.connect(self._select_for_analyzer)
         self.drive_pane.rename_requested.connect(self._rename_drive_entry)
         self.drive_pane.delete_requested.connect(self._trash_drive_entries)
         self.drive_pane.extract_zip_in_cloud_requested.connect(self._extract_drive_zip_in_cloud)
@@ -861,6 +892,139 @@ class CloudExplorerWindow(QMainWindow):
         self.btn_cancel_task.setVisible(False)
         self._set_busy(False, f"✅ {len(saved_paths):,}개 파일 다운로드 완료 → {dest_dir}")
         self.local_pane.refresh()
+
+    # ---------- 분석기 연동 선택 ----------
+    def _select_for_analyzer(self) -> None:
+        """구글 드라이브에서 선택한 폴더 또는 파일을 로컬 작업 폴더로 받아 VehicleDB_Analyzer에 전달한다."""
+        if self._client is None or self._is_busy():
+            return
+
+        entries = self.drive_pane.selected_entries()
+        selected_current_folder = False
+        if entries:
+            entry = entries[0]
+        elif not self._in_search_mode and len(self._stack) > 1:
+            cur_id, cur_name = self._stack[-1]
+            if not cur_id:
+                return
+            entry = DriveEntry(id=cur_id, name=cur_name, mime_type=FOLDER_MIME)
+            selected_current_folder = True
+        else:
+            QMessageBox.information(
+                self,
+                "항목 선택",
+                "구글 드라이브에서 선택할 폴더나 파일(.vsb / .blf)을 먼저 클릭해 주세요.",
+            )
+            return
+
+        base_work_root = os.path.join(
+            os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(),
+            "VehicleDB_Analyzer",
+            "cloud_work",
+        )
+
+        if entry.is_folder:
+            drive_folder_id = entry.id
+            if selected_current_folder:
+                drive_display_path = self._build_path_text()
+            elif self._in_search_mode:
+                drive_display_path = entry.name
+            else:
+                drive_display_path = f"{self._build_path_text()} / {entry.name}"
+            work_parent = os.path.join(base_work_root, sanitize_filename(drive_folder_id))
+            local_target = os.path.join(work_parent, sanitize_filename(entry.name))
+            local_root = local_target
+            download_dest = work_parent
+            is_folder = True
+        else:
+            drive_folder_id = None if self._in_search_mode else self._current_folder_id()
+            if not drive_folder_id:
+                drive_folder_id = self._client.get_parent_folder_id(entry.id) or "root"
+            if self._in_search_mode:
+                drive_display_path = entry.name
+                folder_label = sanitize_filename(drive_folder_id)
+            else:
+                drive_display_path = f"{self._build_path_text()} / {entry.name}"
+                folder_label = sanitize_filename(self._stack[-1][1]) if len(self._stack) > 1 else sanitize_filename(drive_folder_id)
+            work_dir = os.path.join(base_work_root, sanitize_filename(drive_folder_id), folder_label)
+            local_target = ""
+            local_root = work_dir
+            download_dest = work_dir
+            is_folder = False
+
+        meta = {
+            "drive_folder_id": drive_folder_id,
+            "drive_display_path": drive_display_path,
+            "drive_entry_name": entry.name,
+            "is_folder": is_folder,
+            "local_target": local_target,
+            "local_root": local_root,
+        }
+
+        self._set_busy(True, f"분석기 연동 준비 중: {entry.name} 다운로드 중...")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
+        self.btn_cancel_task.setEnabled(True)
+        self.btn_cancel_task.setVisible(True)
+        self._worker = TaskWorker(
+            self._client.download_entries_to_dir,
+            [entry],
+            download_dest,
+            pass_progress=True,
+            pass_cancel=True,
+        )
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished_ok.connect(lambda paths, m=meta: self._on_select_download_done(paths, m))
+        self._worker.cancelled.connect(self._on_task_cancelled)
+        self._worker.failed.connect(self._on_error)
+        self._worker.start()
+
+    def _on_select_download_done(self, saved_paths: list[str], meta: dict) -> None:
+        self.progress.setVisible(False)
+        self.btn_cancel_task.setVisible(False)
+
+        is_folder = bool(meta.get("is_folder"))
+        local_path = meta.get("local_target") or ""
+        if not is_folder:
+            if saved_paths:
+                local_path = saved_paths[0]
+            else:
+                self._set_busy(False, "❌ 선택한 파일을 다운로드하지 못했습니다.")
+                QMessageBox.warning(self, "선택 실패", "선택한 파일을 다운로드하지 못했습니다.")
+                return
+        else:
+            os.makedirs(local_path, exist_ok=True)
+
+        payload = {
+            "timestamp": time.time(),
+            "local_path": os.path.abspath(local_path),
+            "local_root": os.path.abspath(meta.get("local_root") or local_path),
+            "is_folder": is_folder,
+            "drive_folder_id": meta.get("drive_folder_id") or "",
+            "drive_display_path": meta.get("drive_display_path") or "",
+            "drive_entry_name": meta.get("drive_entry_name") or "",
+            "downloaded_count": len(saved_paths),
+        }
+
+        try:
+            out_dir = os.path.dirname(os.path.abspath(self._select_output_path))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            tmp_path = f"{self._select_output_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self._select_output_path)
+        except Exception as exc:
+            self._set_busy(False, f"❌ 선택 정보 저장 실패: {exc}")
+            QMessageBox.critical(self, "연동 오류", f"선택 정보를 저장하지 못했습니다:\n{exc}")
+            return
+
+        self._set_busy(
+            False,
+            f"✅ 분석기로 전달 완료: {payload['drive_entry_name']} ({len(saved_paths):,}개 파일)",
+        )
+        self.showMinimized()
 
     # ---------- 파일 더블클릭 열기 ----------
     def _open_drive_file(self, entry: DriveEntry) -> None:
