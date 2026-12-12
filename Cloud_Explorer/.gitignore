@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# Google Drive 인증 키 및 토큰 (절대 외부/GitHub 유출 금지)
+gdrive_key.json
+gdrive_oauth.json
+gdrive_token.json
+client_secret_*.json
+*service_account*.json

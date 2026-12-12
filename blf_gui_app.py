@@ -3774,6 +3774,10 @@ class BLFAnalyzerWindow(QMainWindow):
         self.btn_merge_vsb.setToolTip("여러 개의 .vsb 파일을 하나의 .vsb 파일로 병합합니다 (저장 후 1단계 칸에 자동 입력)")
         self.btn_merge_vsb.clicked.connect(self._merge_vsb_files)
         s0_lay.addWidget(self.btn_merge_vsb)
+        self.btn_cloud = QPushButton("클라우드")
+        self.btn_cloud.setToolTip("클라우드 탐색기(CloudExplorer.exe)를 실행합니다")
+        self.btn_cloud.clicked.connect(self._launch_cloud_explorer)
+        s0_lay.addWidget(self.btn_cloud)
         self.btn_run_blf = QPushButton("① VSB → BLF 변환 실행")
         self.btn_run_blf.setObjectName("primaryBlue")
         self.btn_run_blf.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5166,6 +5170,55 @@ class BLFAnalyzerWindow(QMainWindow):
         self.set_busy(False)
         self._set_vsb(out_vsb)
         self.show_toast(f"VSB {file_count}개 파일 병합 완료 ({out_mb:.1f} MB)", 3500)
+
+    # ---------- 클라우드 탐색기 실행 ----------
+    def _find_cloud_explorer_exe(self) -> str:
+        """Cloud_Explorer\\dist\\CloudExplorer\\CloudExplorer.exe 경로를 탐색합니다."""
+        candidates = []
+        bases = [self.script_dir]
+        if getattr(sys, "frozen", False):
+            bases.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
+        for base in bases:
+            cur = os.path.abspath(base)
+            for _ in range(3):
+                candidates.append(
+                    os.path.join(cur, "Cloud_Explorer", "dist", "CloudExplorer", "CloudExplorer.exe")
+                )
+                candidates.append(os.path.join(cur, "CloudExplorer", "CloudExplorer.exe"))
+                parent = os.path.dirname(cur)
+                if not parent or parent == cur:
+                    break
+                cur = parent
+        candidates.append(
+            r"G:\Cowork\Database\VehicleDB_Analyzer\Cloud_Explorer\dist\CloudExplorer\CloudExplorer.exe"
+        )
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return os.path.abspath(path)
+        return ""
+
+    def _launch_cloud_explorer(self):
+        exe_path = self._find_cloud_explorer_exe()
+        if not exe_path:
+            QMessageBox.warning(
+                self,
+                "클라우드 실행 오류",
+                "CloudExplorer.exe 파일을 찾을 수 없습니다.\n"
+                r"확인 경로: Cloud_Explorer\dist\CloudExplorer\CloudExplorer.exe",
+            )
+            return
+        try:
+            import subprocess
+            exe_dir = os.path.dirname(exe_path)
+            subprocess.Popen([exe_path], cwd=exe_dir)
+            self.set_status(f"클라우드 탐색기 실행: {exe_path}")
+            self.show_toast("클라우드 탐색기(CloudExplorer.exe)를 실행했습니다.", 2500)
+        except Exception as e:
+            QMessageBox.critical(
+                self,
+                "클라우드 실행 오류",
+                f"CloudExplorer.exe 실행 중 오류가 발생했습니다:\n{e}",
+            )
 
     # ---------- ① VSB -> BLF 실행 ----------
     def _run_step0_blf(self):
