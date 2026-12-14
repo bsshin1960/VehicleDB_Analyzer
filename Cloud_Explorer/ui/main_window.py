@@ -299,9 +299,9 @@ class CloudExplorerWindow(QMainWindow):
         self.lbl_user_badge.setObjectName("AccountBadge")
         h_lay.addWidget(self.lbl_user_badge)
 
-        self.btn_admin_logs = QPushButton("📋 접속 로그")
+        self.btn_admin_logs = QPushButton("⚙ 관리자")
         self.btn_admin_logs.setObjectName("TogglePaneBtn")
-        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용 암호화 접속 로그 열람")
+        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용: 접속 로그 조회 및 승인 사용자 추가·삭제")
         self.btn_admin_logs.clicked.connect(self._open_admin_logs)
         h_lay.addWidget(self.btn_admin_logs)
 
@@ -440,7 +440,7 @@ class CloudExplorerWindow(QMainWindow):
         act_open.triggered.connect(lambda: self.show_and_activate())
         menu.addAction(act_open)
 
-        self._act_tray_logs = QAction(f"📋 접속 로그 보기 (관리자 전용)", self)
+        self._act_tray_logs = QAction("⚙ 관리자 메뉴 (로그 / 사용자 관리)", self)
         self._act_tray_logs.triggered.connect(self._open_admin_logs)
         menu.addAction(self._act_tray_logs)
 

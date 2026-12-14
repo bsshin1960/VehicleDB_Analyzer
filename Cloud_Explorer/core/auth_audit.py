@@ -13,12 +13,13 @@ from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 
-ALLOWED_USERS: tuple[str, ...] = ("신보성", "이재능", "남봉현", "남달우", "박진우", "김종헌", "나종성")
+DEFAULT_ALLOWED_USERS: tuple[str, ...] = ("신보성", "이재능", "남봉현", "남달우", "박진우", "김종헌", "나종성")
 ADMIN_USER: str = "신보성"
 
 _APP_DATA_DIR_NAME = "CloudExplorer"
 _SESSION_FILE_NAME = "auth_session.json"
 _AUDIT_LOG_FILE_NAME = "access_audit.log.enc"
+_USERS_FILE_NAME = "allowed_users.enc"
 
 # 내부 서명 및 Fernet 암호화 키 유도 시드 (로그/세션 변조 방지)
 _INTERNAL_SEED = b"ROC_CloudExplorer_v1_AuditKey_2026_ShinBosung_AdminOnly"
@@ -39,6 +40,10 @@ def get_audit_log_path() -> str:
     return os.path.join(_get_data_dir(), _AUDIT_LOG_FILE_NAME)
 
 
+def get_users_file_path() -> str:
+    return os.path.join(_get_data_dir(), _USERS_FILE_NAME)
+
+
 def _get_fernet() -> Fernet:
     digest = hashlib.sha256(_INTERNAL_SEED).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
@@ -53,8 +58,82 @@ def normalize_name(name: str) -> str:
     return (name or "").strip()
 
 
+def _save_users_encrypted(users: list[str]) -> None:
+    cleaned: list[str] = [ADMIN_USER]
+    for u in users:
+        nu = normalize_name(u)
+        if nu and nu not in cleaned:
+            cleaned.append(nu)
+    raw = json.dumps({"users": cleaned}, ensure_ascii=False).encode("utf-8")
+    token = _get_fernet().encrypt(raw).decode("ascii")
+    path = get_users_file_path()
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        fh.write(token)
+    os.replace(tmp_path, path)
+
+
+def get_allowed_users() -> list[str]:
+    """암호화된 승인 사용자 목록을 반환한다. 파일이 없거나 손상되면 기본 목록으로 초기화한다."""
+    path = get_users_file_path()
+    if not os.path.isfile(path):
+        try:
+            _save_users_encrypted(list(DEFAULT_ALLOWED_USERS))
+        except Exception:
+            pass
+        return list(DEFAULT_ALLOWED_USERS)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            token = fh.read().strip()
+        raw = _get_fernet().decrypt(token.encode("ascii"))
+        obj = json.loads(raw.decode("utf-8"))
+        users = obj.get("users") if isinstance(obj, dict) else None
+        if not isinstance(users, list):
+            return list(DEFAULT_ALLOWED_USERS)
+        cleaned: list[str] = [ADMIN_USER]
+        for u in users:
+            nu = normalize_name(str(u))
+            if nu and nu not in cleaned:
+                cleaned.append(nu)
+        return cleaned
+    except Exception:
+        return list(DEFAULT_ALLOWED_USERS)
+
+
+def add_allowed_user_for_admin(requester: str, new_user: str) -> list[str]:
+    """관리자(신보성) 권한으로 승인 사용자를 추가하고 암호화 저장한다."""
+    if not is_admin_user(requester):
+        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({ADMIN_USER})만 가능합니다.")
+    clean = normalize_name(new_user)
+    if not clean:
+        raise ValueError("추가할 사용자 이름을 입력해 주세요.")
+    users = get_allowed_users()
+    if clean in users:
+        raise ValueError(f"'{clean}'은(는) 이미 등록된 사용자입니다.")
+    users.append(clean)
+    _save_users_encrypted(users)
+    append_audit_log(requester, "사용자 추가", f"승인 사용자 등록: {clean}")
+    return get_allowed_users()
+
+
+def remove_allowed_user_for_admin(requester: str, target_user: str) -> list[str]:
+    """관리자(신보성) 권한으로 승인 사용자를 삭제하고 암호화 저장한다 (관리자 본인 삭제 불가)."""
+    if not is_admin_user(requester):
+        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({ADMIN_USER})만 가능합니다.")
+    clean = normalize_name(target_user)
+    if clean == ADMIN_USER:
+        raise ValueError(f"관리자({ADMIN_USER})는 삭제할 수 없습니다.")
+    users = get_allowed_users()
+    if clean not in users:
+        raise ValueError(f"'{clean}'은(는) 등록된 사용자가 아닙니다.")
+    users = [u for u in users if u != clean]
+    _save_users_encrypted(users)
+    append_audit_log(requester, "사용자 삭제", f"승인 사용자 해제: {clean}")
+    return get_allowed_users()
+
+
 def is_allowed_user(name: str) -> bool:
-    return normalize_name(name) in ALLOWED_USERS
+    return normalize_name(name) in get_allowed_users()
 
 
 def is_admin_user(name: str) -> bool:
