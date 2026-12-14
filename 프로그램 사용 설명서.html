@@ -333,6 +333,10 @@
       <a href="#step3">• 3단계: 데이터 선택 &amp; 다중 차트</a>
       <a href="#preset">• [항목 선택] 팝업 창 상세</a>
       <a href="#stats">• [통계 요약] · 연료비 계산기</a>
+      <div class="group-label">클라우드 연동 &amp; 관리자 가이드</div>
+      <a href="#cloud-guide">☁️ 클라우드 연동 사용 방법</a>
+      <!-- [배포 시 삭제 가능: 관리자 전용 네비게이션 링크] -->
+      <a href="#admin-secret">🔒 관리자 전용 가이드 (배포 시 삭제)</a>
     </nav>
   </aside>
 
@@ -521,6 +525,44 @@
         </tbody>
       </table>
     </section>
+
+    <!-- 클라우드 연동 사용 방법 -->
+    <section id="cloud-guide">
+      <h3>☁️ 클라우드 연동 (Cloud Explorer) 사용 방법</h3>
+      <p>1단계의 <b>[클라우드]</b> 버튼을 통해 구글 드라이브(<code>CloudExplorer.exe</code>)의 파일이나 폴더를 선택하면, 이후 모든 변환·분석 결과물이 <b>원본과 동일한 구글 드라이브 폴더에 자동으로 저장(덮어쓰기 업로드)</b>됩니다.</p>
+      <table>
+        <thead>
+          <tr><th style="width:210px;">항목 / 버튼</th><th style="width:160px;">위치</th><th>동작 및 사용 방법</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="btn-name">클라우드</td><td>1단계 [파일 병합] 오른쪽</td><td><code>CloudExplorer.exe</code>를 실행합니다. 이미 트레이에서 실행 중이면 재연결 대기 없이 <b>0.1초 만에 기존 창이 즉시 복원</b>됩니다.</td></tr>
+          <tr><td class="btn-name">✔ 선택</td><td>Cloud Explorer 우측<br>[⬇ 내 PC로 저장] 오른쪽</td><td>구글 드라이브에서 폴더 또는 파일(<code>.vsb</code> / <code>.blf</code>)을 선택한 뒤 클릭하면, 로컬 임시 작업 폴더로 받아 <b>VSB 파일/폴더</b> 또는 <b>BLF 파일/폴더</b> 입력창에 자동 입력하고 DBC 폴더도 자동 매칭합니다.</td></tr>
+          <tr><td class="btn-name">전 단계 동일 클라우드 폴더 자동 저장</td><td>병합 · 1~3단계 · 통계 요약</td><td>클라우드에서 시작한 작업은 <b>파일 병합(.vsb) → ① VSB→BLF(.blf) → ② BLF→CSV(.csv) → ③ 차트 그리기(.xlsx) → 통계 요약 '연료비·CO2분석' 시트 저장(.xlsx)</b>까지 모든 결과가 순차 업로드 큐를 통해 원본 구글 드라이브 폴더에 자동 저장됩니다.</td></tr>
+          <tr><td class="btn-name">하루 1회 이름 인증</td><td>Cloud Explorer 첫 실행 시</td><td>승인된 사용자 이름을 하루 1회 입력하면 당일에는 몇 번을 닫았다 열어도 다시 묻지 않습니다. (미승인 이름 3회 실패 시 자동 종료)</td></tr>
+          <tr><td class="btn-name">트레이 대기 &amp; 완전 종료</td><td>우측 하단 작업표시줄 <code>^</code></td><td>창의 <code>X</code> 버튼을 눌러도 트레이(초록색 드라이브 아이콘)에 대기하여 빠르게 다시 열 수 있습니다. 완전히 종료하려면 <b>트레이 아이콘 우클릭 → [완전 종료]</b>를 선택하세요.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- [배포 시 삭제 가능: 관리자 전용 보안/단축키 가이드 시작] -->
+    <section id="admin-secret" style="border: 2px dashed #DC2626; background: #FFFDFD;">
+      <h3 style="color: #B91C1C;">🔒 관리자 전용 비밀 가이드 (외부 배포 시 이 섹션 전체 삭제)</h3>
+      <p style="color: #991B1B; font-weight: 600;">※ 본 섹션은 관리자(신보성) 참고용입니다. 일반 사용자에게는 화면·메뉴 어디에도 관리자 기능이 표시되지 않습니다. 설명서 외부 배포 시 이 섹션(<code>&lt;section id="admin-secret"&gt;</code>)과 좌측 메뉴 링크를 삭제하고 배포하세요.</p>
+      <table>
+        <thead>
+          <tr><th style="width:210px;">구분</th><th style="width:180px;">단축키 / 경로</th><th>상세 설명</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="btn-name">관리자 창 열기 (비밀)</td><td><code>Ctrl + Shift + L</code></td><td><b>관리자(신보성)</b>로 로그인한 상태에서만 조용히 관리자 창(<b>📋 접속 로그</b> / <b>👥 승인 사용자 관리</b> 2개 탭)이 열립니다. 일반 사용자가 눌러도 아무 반응이나 경고창이 뜨지 않습니다.</td></tr>
+          <tr><td class="btn-name">사용자 전환 (비밀)</td><td><code>Ctrl + Shift + U</code></td><td>같은 PC에서 다른 승인 사용자로 전환할 때 사용합니다. 인증 성공 시 당일 세션이 새 사용자로 변경됩니다.</td></tr>
+          <tr><td class="btn-name">승인 사용자 직접 관리</td><td><code>Ctrl + Shift + L</code> →<br><b>[👥 승인 사용자 관리]</b> 탭</td><td>프로그램 재빌드 없이 이름을 직접 <b>[+ 사용자 추가]</b> / <b>[선택 삭제]</b>할 수 있으며 즉시 반영됩니다.<br>• 초기 기본 승인 사용자 (7명): <b>신보성(관리자·삭제 불가)</b>, 이재능, 남봉현, 남달우, 박진우, 김종헌, 나종성</td></tr>
+          <tr><td class="btn-name">접속·작업 로그 열람</td><td><code>Ctrl + Shift + L</code> →<br><b>[📋 접속 로그]</b> 탭</td><td>로그인, 자동 로그인, 인증 실패, 창 복원, 업로드, 다운로드, 삭제, 분석기 선택, 사용자 추가/삭제 이력을 복호화 조회·사용자별 필터·검색·<b>CSV 내보내기</b>할 수 있습니다.</td></tr>
+          <tr><td class="btn-name">암호화 저장 파일 위치</td><td><code>%LOCALAPPDATA%\CloudExplorer\</code></td><td>• <code>access_audit.log.enc</code> : Fernet(AES+HMAC) 암호화 접속 로그 (메모장으로 열어도 판독 불가, 관리자만 복호화)<br>• <code>allowed_users.enc</code> : Fernet 암호화 승인 사용자 목록 (일반 사용자 임의 수정 불가)<br>• <code>auth_session.json</code> : 당일 1회 인증 세션 (HMAC-SHA256 서명, 임의 변조 시 자동 무효화)</td></tr>
+          <tr><td class="btn-name">백그라운드 자동 업로드</td><td><code>--upload-manifest</code> CLI</td><td><code>VehicleDB_Analyzer</code>에서 변환 완료 후 결과를 업로드할 때는 인증 창 없이 백그라운드로 자동 동작합니다.</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <!-- [배포 시 삭제 가능: 관리자 전용 보안/단축키 가이드 끝] -->
   </main>
 </div>
 
