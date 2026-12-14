@@ -13,7 +13,7 @@ from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 
-ALLOWED_USERS: tuple[str, ...] = ("신보성", "이재능", "남봉현", "남달우", "박진우")
+ALLOWED_USERS: tuple[str, ...] = ("신보성", "이재능", "남봉현", "남달우", "박진우", "김종헌", "나종성")
 ADMIN_USER: str = "신보성"
 
 _APP_DATA_DIR_NAME = "CloudExplorer"
