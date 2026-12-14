@@ -8,6 +8,7 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -16,15 +17,25 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QSplitter,
+    QStyle,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 from core.archive_utils import extract_zip_safe
+from core.auth_audit import (
+    ADMIN_USER,
+    append_audit_log,
+    clear_session,
+    is_admin_user,
+    load_today_session,
+)
 from core.gdrive_client import (
     FOLDER_MIME,
     DriveEntry,
@@ -34,6 +45,7 @@ from core.gdrive_client import (
     sanitize_filename,
 )
 from core.workers import TaskWorker
+from ui.auth_dialogs import AdminAuditLogDialog, UserLoginDialog
 from ui.drive_pane import DriveExplorerPane
 from ui.local_pane import LocalExplorerPane
 
@@ -237,11 +249,17 @@ QHeaderView::section {
 class CloudExplorerWindow(QMainWindow):
     """내 PC ↔ 구글 드라이브 간편 업로드/다운로드 메인 창."""
 
-    def __init__(self, select_output_path: Optional[str] = None):
+    def __init__(self, current_user: str = "", select_output_path: Optional[str] = None):
         super().__init__()
         self.setWindowTitle("Cloud Explorer")
         self.resize(1360, 800)
         self.setStyleSheet(APP_STYLESHEET)
+
+        self._current_user: str = current_user
+        self._really_quit: bool = False
+        self._tray_notified: bool = False
+        self._tray: Optional[QSystemTrayIcon] = None
+        self._act_tray_logs: Optional[QAction] = None
 
         self._select_output_path: str = select_output_path or os.path.join(
             tempfile.gettempdir(), "VehicleDB_Analyzer_cloud_selection.json"
@@ -253,6 +271,8 @@ class CloudExplorerWindow(QMainWindow):
         self._in_search_mode: bool = False
 
         self._build_ui()
+        self._setup_tray()
+        self._refresh_user_ui()
         self._connect_signals()
         self._connect_and_load()
 
@@ -274,6 +294,22 @@ class CloudExplorerWindow(QMainWindow):
         lbl_title.setObjectName("HeaderTitle")
         h_lay.addWidget(lbl_title)
         h_lay.addStretch(1)
+
+        self.lbl_user_badge = QLabel("")
+        self.lbl_user_badge.setObjectName("AccountBadge")
+        h_lay.addWidget(self.lbl_user_badge)
+
+        self.btn_admin_logs = QPushButton("📋 접속 로그")
+        self.btn_admin_logs.setObjectName("TogglePaneBtn")
+        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용 암호화 접속 로그 열람")
+        self.btn_admin_logs.clicked.connect(self._open_admin_logs)
+        h_lay.addWidget(self.btn_admin_logs)
+
+        self.btn_switch_user = QPushButton("사용자 전환")
+        self.btn_switch_user.setObjectName("TogglePaneBtn")
+        self.btn_switch_user.setToolTip("다른 승인 사용자로 전환합니다")
+        self.btn_switch_user.clicked.connect(self._switch_user)
+        h_lay.addWidget(self.btn_switch_user)
 
         root.addWidget(header)
 
@@ -389,6 +425,131 @@ class CloudExplorerWindow(QMainWindow):
         self.local_card.setVisible(not hidden)
         self.center_panel.setVisible(not hidden)
         self.btn_toggle_local.setText("내 PC 창 보이기" if hidden else "내 PC 창 숨기기")
+
+    # ---------- 사용자 인증 / 관리자 로그 / 시스템 트레이 ----------
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DriveNetIcon)
+        self.setWindowIcon(tray_icon)
+        self._tray = QSystemTrayIcon(tray_icon, self)
+        self._tray.setToolTip("Cloud Explorer (클릭하여 열기)")
+
+        menu = QMenu(self)
+        act_open = QAction("Cloud Explorer 열기", self)
+        act_open.triggered.connect(lambda: self.show_and_activate())
+        menu.addAction(act_open)
+
+        self._act_tray_logs = QAction(f"📋 접속 로그 보기 (관리자 전용)", self)
+        self._act_tray_logs.triggered.connect(self._open_admin_logs)
+        menu.addAction(self._act_tray_logs)
+
+        act_switch = QAction("사용자 전환", self)
+        act_switch.triggered.connect(self._switch_user)
+        menu.addAction(act_switch)
+
+        menu.addSeparator()
+        act_quit = QAction("완전 종료", self)
+        act_quit.triggered.connect(self._quit_app)
+        menu.addAction(act_quit)
+
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(self._on_tray_activated)
+        self._tray.show()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.show_and_activate()
+
+    def _refresh_user_ui(self) -> None:
+        is_admin = is_admin_user(self._current_user)
+        role_suffix = " (관리자)" if is_admin else ""
+        if self._current_user:
+            self.lbl_user_badge.setText(f"👤 {self._current_user}{role_suffix}")
+            self.setWindowTitle(f"Cloud Explorer — {self._current_user}{role_suffix}")
+        else:
+            self.lbl_user_badge.setText("")
+            self.setWindowTitle("Cloud Explorer")
+        self.btn_admin_logs.setVisible(is_admin)
+        if self._act_tray_logs is not None:
+            self._act_tray_logs.setVisible(is_admin)
+
+    def _ensure_today_auth(self) -> bool:
+        """자정이 지나 날짜가 바뀐 경우 당일 1회 재인증을 수행한다."""
+        valid_user = load_today_session()
+        if valid_user:
+            if valid_user != self._current_user:
+                self._current_user = valid_user
+                self._refresh_user_ui()
+            return True
+        dlg = UserLoginDialog(
+            self,
+            subtitle="날짜가 변경되어 오늘 1회 사용자 인증이 필요합니다.\n승인된 이름을 입력해 주세요.",
+        )
+        if dlg.exec() == UserLoginDialog.DialogCode.Accepted and dlg.authenticated_user:
+            self._current_user = dlg.authenticated_user
+            self._refresh_user_ui()
+            return True
+        return False
+
+    def show_and_activate(self, select_output_path: Optional[str] = None) -> None:
+        """트레이/최소화 상태의 기존 창을 즉시 복원하고 포커스를 부여한다."""
+        if select_output_path:
+            self._select_output_path = select_output_path
+        if not self._ensure_today_auth():
+            return
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        append_audit_log(self._current_user, "창 복원", "단일 인스턴스 즉시 활성화")
+
+    def _open_admin_logs(self) -> None:
+        if not is_admin_user(self._current_user):
+            QMessageBox.warning(
+                self,
+                "권한 없음",
+                f"접속 로그는 관리자({ADMIN_USER})만 열람할 수 있습니다.",
+            )
+            return
+        dlg = AdminAuditLogDialog(self._current_user, self)
+        dlg.exec()
+
+    def _switch_user(self) -> None:
+        prev_user = self._current_user
+        dlg = UserLoginDialog(
+            self,
+            subtitle="전환할 승인 사용자 이름을 입력해 주세요.\n인증 성공 시 당일 세션이 새 사용자로 변경됩니다.",
+        )
+        if dlg.exec() == UserLoginDialog.DialogCode.Accepted and dlg.authenticated_user:
+            self._current_user = dlg.authenticated_user
+            self._refresh_user_ui()
+            append_audit_log(self._current_user, "사용자 전환", f"{prev_user} → {self._current_user}")
+            self.status_lbl.setText(f"👤 사용자 전환 완료: {self._current_user}")
+
+    def _quit_app(self) -> None:
+        append_audit_log(self._current_user, "완전 종료", "트레이 메뉴에서 종료")
+        self._really_quit = True
+        if self._tray is not None:
+            self._tray.hide()
+        QApplication.instance().quit()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._really_quit and self._tray is not None and self._tray.isVisible():
+            event.ignore()
+            self.hide()
+            if not self._tray_notified:
+                self._tray_notified = True
+                self._tray.showMessage(
+                    "Cloud Explorer",
+                    "트레이에서 대기 중입니다. 다시 실행하거나 트레이 아이콘을 클릭하면 즉시 열립니다.\n(완전 종료: 트레이 아이콘 우클릭 → 완전 종료)",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    3000,
+                )
+            return
+        super().closeEvent(event)
 
     def _current_folder_id(self) -> Optional[str]:
         fid = self._stack[-1][0]
@@ -565,6 +726,11 @@ class CloudExplorerWindow(QMainWindow):
         if ans != QMessageBox.StandardButton.Yes:
             return
         self._set_busy(True, f"{len(entries)}개 항목 삭제(휴지통 이동) 중...")
+        append_audit_log(
+            self._current_user,
+            "삭제(휴지통)",
+            f"{len(entries)}개 항목: " + ", ".join(e.name for e in entries[:5]),
+        )
         self.progress.setRange(0, 0)
         self.progress.setVisible(True)
         self._worker = TaskWorker(self._client.trash_entries, entries)
@@ -796,6 +962,7 @@ class CloudExplorerWindow(QMainWindow):
         self.progress.setVisible(False)
         self.btn_cancel_task.setVisible(False)
         self.status_lbl.setText(f"✅ {count:,}개 파일 업로드 완료!")
+        append_audit_log(self._current_user, "업로드", f"{count:,}개 파일 → {self._build_path_text()}")
         self._load_account_info()
         self._reload_drive()
 
@@ -891,6 +1058,7 @@ class CloudExplorerWindow(QMainWindow):
         self.progress.setVisible(False)
         self.btn_cancel_task.setVisible(False)
         self._set_busy(False, f"✅ {len(saved_paths):,}개 파일 다운로드 완료 → {dest_dir}")
+        append_audit_log(self._current_user, "다운로드", f"{len(saved_paths):,}개 파일 → {dest_dir}")
         self.local_pane.refresh()
 
     # ---------- 분석기 연동 선택 ----------
@@ -1023,6 +1191,11 @@ class CloudExplorerWindow(QMainWindow):
         self._set_busy(
             False,
             f"✅ 분석기로 전달 완료: {payload['drive_entry_name']} ({len(saved_paths):,}개 파일)",
+        )
+        append_audit_log(
+            self._current_user,
+            "분석기 선택",
+            f"{payload['drive_display_path'] or payload['drive_entry_name']} ({len(saved_paths):,}개 파일)",
         )
         self.showMinimized()
 
