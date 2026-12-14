@@ -295,10 +295,6 @@ class CloudExplorerWindow(QMainWindow):
         h_lay.addWidget(lbl_title)
         h_lay.addStretch(1)
 
-        self.lbl_user_badge = QLabel("")
-        self.lbl_user_badge.setObjectName("AccountBadge")
-        h_lay.addWidget(self.lbl_user_badge)
-
         self.btn_admin_logs = QPushButton("⚙ 관리자")
         self.btn_admin_logs.setObjectName("TogglePaneBtn")
         self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용: 접속 로그 조회 및 승인 사용자 추가·삭제")
@@ -466,13 +462,7 @@ class CloudExplorerWindow(QMainWindow):
 
     def _refresh_user_ui(self) -> None:
         is_admin = is_admin_user(self._current_user)
-        role_suffix = " (관리자)" if is_admin else ""
-        if self._current_user:
-            self.lbl_user_badge.setText(f"👤 {self._current_user}{role_suffix}")
-            self.setWindowTitle(f"Cloud Explorer — {self._current_user}{role_suffix}")
-        else:
-            self.lbl_user_badge.setText("")
-            self.setWindowTitle("Cloud Explorer")
+        self.setWindowTitle("Cloud Explorer")
         self.btn_admin_logs.setVisible(is_admin)
         if self._act_tray_logs is not None:
             self._act_tray_logs.setVisible(is_admin)
