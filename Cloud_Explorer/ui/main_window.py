@@ -8,7 +8,7 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -259,7 +259,6 @@ class CloudExplorerWindow(QMainWindow):
         self._really_quit: bool = False
         self._tray_notified: bool = False
         self._tray: Optional[QSystemTrayIcon] = None
-        self._act_tray_logs: Optional[QAction] = None
 
         self._select_output_path: str = select_output_path or os.path.join(
             tempfile.gettempdir(), "VehicleDB_Analyzer_cloud_selection.json"
@@ -294,18 +293,6 @@ class CloudExplorerWindow(QMainWindow):
         lbl_title.setObjectName("HeaderTitle")
         h_lay.addWidget(lbl_title)
         h_lay.addStretch(1)
-
-        self.btn_admin_logs = QPushButton("⚙ 관리자")
-        self.btn_admin_logs.setObjectName("TogglePaneBtn")
-        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용: 접속 로그 조회 및 승인 사용자 추가·삭제")
-        self.btn_admin_logs.clicked.connect(self._open_admin_logs)
-        h_lay.addWidget(self.btn_admin_logs)
-
-        self.btn_switch_user = QPushButton("사용자 전환")
-        self.btn_switch_user.setObjectName("TogglePaneBtn")
-        self.btn_switch_user.setToolTip("다른 승인 사용자로 전환합니다")
-        self.btn_switch_user.clicked.connect(self._switch_user)
-        h_lay.addWidget(self.btn_switch_user)
 
         root.addWidget(header)
 
@@ -436,14 +423,6 @@ class CloudExplorerWindow(QMainWindow):
         act_open.triggered.connect(lambda: self.show_and_activate())
         menu.addAction(act_open)
 
-        self._act_tray_logs = QAction("⚙ 관리자 메뉴 (로그 / 사용자 관리)", self)
-        self._act_tray_logs.triggered.connect(self._open_admin_logs)
-        menu.addAction(self._act_tray_logs)
-
-        act_switch = QAction("사용자 전환", self)
-        act_switch.triggered.connect(self._switch_user)
-        menu.addAction(act_switch)
-
         menu.addSeparator()
         act_quit = QAction("완전 종료", self)
         act_quit.triggered.connect(self._quit_app)
@@ -453,6 +432,12 @@ class CloudExplorerWindow(QMainWindow):
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
 
+        # 관리자 전용 비밀 단축키 (화면/메뉴에 일절 표시하지 않음)
+        self._sc_admin = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
+        self._sc_admin.activated.connect(self._open_admin_logs_silent)
+        self._sc_switch = QShortcut(QKeySequence("Ctrl+Shift+U"), self)
+        self._sc_switch.activated.connect(self._switch_user)
+
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (
             QSystemTrayIcon.ActivationReason.Trigger,
@@ -461,11 +446,7 @@ class CloudExplorerWindow(QMainWindow):
             self.show_and_activate()
 
     def _refresh_user_ui(self) -> None:
-        is_admin = is_admin_user(self._current_user)
         self.setWindowTitle("Cloud Explorer")
-        self.btn_admin_logs.setVisible(is_admin)
-        if self._act_tray_logs is not None:
-            self._act_tray_logs.setVisible(is_admin)
 
     def _ensure_today_auth(self) -> bool:
         """자정이 지나 날짜가 바뀐 경우 당일 1회 재인증을 수행한다."""
@@ -496,13 +477,9 @@ class CloudExplorerWindow(QMainWindow):
         self.activateWindow()
         append_audit_log(self._current_user, "창 복원", "단일 인스턴스 즉시 활성화")
 
-    def _open_admin_logs(self) -> None:
+    def _open_admin_logs_silent(self) -> None:
+        """관리자(신보성) 로그인 상태일 때만 조용히 관리자 창을 연다 (일반 사용자는 무반응)."""
         if not is_admin_user(self._current_user):
-            QMessageBox.warning(
-                self,
-                "권한 없음",
-                f"접속 로그는 관리자({ADMIN_USER})만 열람할 수 있습니다.",
-            )
             return
         dlg = AdminAuditLogDialog(self._current_user, self)
         dlg.exec()
