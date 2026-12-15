@@ -1211,13 +1211,20 @@ def _rebuild_csv_rename_indexes():
 
 
 def find_csv_rename_excel() -> str | None:
-    """실행 폴더 및 상위 루트 폴더에서 'CSV 이름 변경.xlsx' 경로를 탐색합니다."""
+    """실행 폴더, 상위 폴더, 하위 VehicleDB_Analyzer 폴더에서 'CSV 이름 변경.xlsx' 경로를 탐색합니다."""
     candidates = []
     if getattr(sys, "frozen", False):
         exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-        candidates.extend([exe_dir, os.path.dirname(exe_dir)])
+        candidates.extend([exe_dir, os.path.join(exe_dir, "VehicleDB_Analyzer"), os.path.dirname(exe_dir)])
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    candidates.extend([script_dir, os.path.dirname(script_dir), os.getcwd()])
+    cwd = os.getcwd()
+    candidates.extend([
+        script_dir,
+        os.path.join(script_dir, "VehicleDB_Analyzer"),
+        os.path.dirname(script_dir),
+        cwd,
+        os.path.join(cwd, "VehicleDB_Analyzer"),
+    ])
     seen = set()
     for d in candidates:
         if not d:
@@ -3703,6 +3710,15 @@ class BLFAnalyzerWindow(QMainWindow):
         else:
             self.root_dir = self.script_dir
         self.core_presets_dir = os.path.join(self.root_dir, "핵심항목")
+        if not os.path.isdir(self.core_presets_dir):
+            for alt_dir in (
+                os.path.join(self.root_dir, "VehicleDB_Analyzer", "핵심항목"),
+                os.path.join(os.path.dirname(self.root_dir), "핵심항목"),
+                os.path.join(os.getcwd(), "VehicleDB_Analyzer", "핵심항목"),
+            ):
+                if os.path.isdir(alt_dir):
+                    self.core_presets_dir = alt_dir
+                    break
 
         self.xlsx_path = ""
         self.csv_columns: list[str] = []
@@ -5487,41 +5503,137 @@ class BLFAnalyzerWindow(QMainWindow):
                 self._upload_outputs_to_cloud_if_needed([out_vsb], "병합 VSB", fallback_sync=sync_info)
 
     # ---------- 클라우드 탐색기 실행 ----------
+    @staticmethod
+    def _cloud_exe_config_path() -> str:
+        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+        cfg_dir = os.path.join(base, "VehicleDB_Analyzer")
+        os.makedirs(cfg_dir, exist_ok=True)
+        return os.path.join(cfg_dir, "cloud_explorer_path.txt")
+
+    def _load_saved_cloud_exe_path(self) -> str:
+        try:
+            cfg = self._cloud_exe_config_path()
+            if os.path.isfile(cfg):
+                with open(cfg, "r", encoding="utf-8") as fh:
+                    p = fh.read().strip()
+                if p and os.path.isfile(p):
+                    return os.path.abspath(p)
+        except Exception:
+            pass
+        return ""
+
+    def _save_cloud_exe_path(self, exe_path: str) -> None:
+        try:
+            cfg = self._cloud_exe_config_path()
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write(os.path.abspath(exe_path))
+        except Exception:
+            pass
+
     def _find_cloud_explorer_exe(self) -> str:
-        """Cloud_Explorer\\dist\\CloudExplorer\\CloudExplorer.exe 경로를 탐색합니다."""
-        candidates = []
-        bases = [self.script_dir]
+        """현재 폴더·상위 폴더·하위 폴더(VehicleDB_Analyzer 등)·PATH·저장 경로에서 CloudExplorer.exe를 탐색합니다."""
+        candidates: list[str] = []
+
+        # 1) 환경변수 / PATH / 사용자 지정 저장 경로 우선 확인
+        env_p = (os.environ.get("CLOUD_EXPLORER_EXE") or "").strip()
+        if env_p:
+            candidates.append(env_p)
+        which_p = shutil.which("CloudExplorer.exe")
+        if which_p:
+            candidates.append(which_p)
+
+        bases: list[str] = []
         if getattr(sys, "frozen", False):
-            bases.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
+            bases.append(os.path.dirname(os.path.abspath(sys.executable)))
+        bases.append(os.path.abspath(self.script_dir))
+        try:
+            bases.append(os.path.abspath(os.getcwd()))
+        except OSError:
+            pass
+
+        rel_patterns = (
+            os.path.join("Cloud_Explorer", "dist", "CloudExplorer", "CloudExplorer.exe"),
+            os.path.join("CloudExplorer", "CloudExplorer.exe"),
+            os.path.join("Cloud_Explorer", "CloudExplorer.exe"),
+            os.path.join("VehicleDB_Analyzer", "Cloud_Explorer", "dist", "CloudExplorer", "CloudExplorer.exe"),
+            os.path.join("VehicleDB_Analyzer", "CloudExplorer", "CloudExplorer.exe"),
+            "CloudExplorer.exe",
+        )
+
+        visited_dirs: set[str] = set()
         for base in bases:
             cur = os.path.abspath(base)
-            for _ in range(3):
-                candidates.append(
-                    os.path.join(cur, "Cloud_Explorer", "dist", "CloudExplorer", "CloudExplorer.exe")
-                )
-                candidates.append(os.path.join(cur, "CloudExplorer", "CloudExplorer.exe"))
+            for _ in range(4):
+                norm_cur = os.path.normcase(cur)
+                if norm_cur not in visited_dirs:
+                    visited_dirs.add(norm_cur)
+                    for rel in rel_patterns:
+                        candidates.append(os.path.join(cur, rel))
                 parent = os.path.dirname(cur)
                 if not parent or parent == cur:
                     break
                 cur = parent
+
+        # 2) 실행 폴더 직계 하위 폴더(폴더명이 바뀐 경우에도) 1단계 자동 스캔
+        for base in bases:
+            try:
+                for entry in os.listdir(base):
+                    sub = os.path.join(base, entry)
+                    if not os.path.isdir(sub):
+                        continue
+                    candidates.append(
+                        os.path.join(sub, "Cloud_Explorer", "dist", "CloudExplorer", "CloudExplorer.exe")
+                    )
+                    candidates.append(os.path.join(sub, "CloudExplorer", "CloudExplorer.exe"))
+                    candidates.append(os.path.join(sub, "CloudExplorer.exe"))
+            except OSError:
+                pass
+
+        # 3) 사용자 저장 경로 및 기본 폴백 경로
+        saved_p = self._load_saved_cloud_exe_path()
+        if saved_p:
+            candidates.append(saved_p)
         candidates.append(
             r"G:\Cowork\Database\VehicleDB_Analyzer\Cloud_Explorer\dist\CloudExplorer\CloudExplorer.exe"
         )
+
+        seen: set[str] = set()
         for path in candidates:
-            if path and os.path.isfile(path):
-                return os.path.abspath(path)
+            if not path:
+                continue
+            ap = os.path.abspath(path)
+            key = os.path.normcase(ap)
+            if key in seen:
+                continue
+            seen.add(key)
+            if os.path.isfile(ap):
+                return ap
         return ""
 
     def _launch_cloud_explorer(self):
         exe_path = self._find_cloud_explorer_exe()
         if not exe_path:
-            QMessageBox.warning(
+            ans = QMessageBox.question(
                 self,
-                "클라우드 실행 오류",
-                "CloudExplorer.exe 파일을 찾을 수 없습니다.\n"
-                r"확인 경로: Cloud_Explorer\dist\CloudExplorer\CloudExplorer.exe",
+                "CloudExplorer.exe 찾기",
+                "CloudExplorer.exe 파일을 자동으로 찾지 못했습니다.\n"
+                "CloudExplorer.exe 파일 위치를 직접 지정하시겠습니까?\n"
+                "(한 번 지정하면 다음부터 자동으로 실행됩니다)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
             )
-            return
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            picked, _ = QFileDialog.getOpenFileName(
+                self,
+                "CloudExplorer.exe 선택",
+                self.script_dir,
+                "실행 파일 (CloudExplorer.exe);;모든 실행 파일 (*.exe)",
+            )
+            if not picked or not os.path.isfile(picked):
+                return
+            exe_path = os.path.abspath(picked)
+            self._save_cloud_exe_path(exe_path)
         try:
             import subprocess
             exe_dir = os.path.dirname(exe_path)
