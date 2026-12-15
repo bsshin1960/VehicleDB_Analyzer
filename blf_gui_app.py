@@ -692,6 +692,8 @@ KNOWN_SIGNALS = {
     "PackCurr": ("배터리팩전류(A)", "0.0", 1, "DC2626"),
     "BattCurr": ("배터리전류(A)", "0.0", 1, "DC2626"),
     "BMS_PackCurr": ("배터리팩전류(A)", "0.0", 1, "DC2626"),
+    "전력[W]": ("전력(W)", "0.0", 1, "EA580C"),
+    "전력량[Wh]": ("전력량(Wh)", "0.00", 2, "0D9488"),
     "BattTemp": ("배터리온도(°C)", "0.0", 1, "EA580C"),
     "BatteryTemp": ("배터리온도(°C)", "0.0", 1, "EA580C"),
     "CellTempMax": ("셀최고온도(°C)", "0.0", 1, "DC2626"),
@@ -1103,9 +1105,77 @@ _BUILTIN_CSV_RENAME_MAP: dict[str, str] = {
     "YF_Ccan_r3::V_YFc_MCU2::CF_Gcu_Flt": "GCU폴트",
     "Debug_Mix360V_r2::PTO_DBGd696h::V_UI01_MotorError": "UI 모터에러",
     "Debug_Mix360V_r2::PTO_DBGd694h::V_UI1A_ChargingError": "UI 충전에러",
+    "전력[W]": "전력[W]",
+    "전력량[Wh]": "전력량[Wh]",
 }
 
 CSV_RENAME_MAP: dict[str, str] = dict(_BUILTIN_CSV_RENAME_MAP)
+
+CALC_POWER_COL = "전력[W]"
+CALC_ENERGY_COL = "전력량[Wh]"
+
+
+def _find_matching_column(columns: list[str], preferred_exact: tuple[str, ...], preferred_base: tuple[str, ...]) -> str | None:
+    """DataFrame 컬럼 목록에서 우선순위(정확 일치 → 순수 시그널명 일치)로 대상 컬럼을 찾습니다."""
+    lower_map = {str(c).strip().lower(): c for c in columns}
+    for key in preferred_exact:
+        found = lower_map.get(key.lower())
+        if found is not None:
+            return found
+    base_map: dict[str, str] = {}
+    for c in columns:
+        b = _extract_signal_basename(c).lower()
+        if b and b not in base_map:
+            base_map[b] = c
+    for key in preferred_base:
+        found = base_map.get(key.lower())
+        if found is not None:
+            return found
+    return None
+
+
+def _append_power_energy_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """BLF→CSV 변환 DataFrame에 전력[W] = 전압(V)×전류(A) 및 전력량[Wh] = ∑전력(W)×시간(h) 컬럼을 추가합니다."""
+    if df is None or df.empty:
+        return df, False
+    cols = list(df.columns)
+    volt_col = _find_matching_column(
+        cols,
+        preferred_exact=("배터리전압[V]", "TorresHybird_ECAN_r8::BMS1::BMS_Volt[V]"),
+        preferred_base=("bms_volt", "battvolt", "packvolt", "bms_packvolt", "dcbusvolt", "vf_canin_dcvolt"),
+    )
+    curr_col = _find_matching_column(
+        cols,
+        preferred_exact=("배터리전류[A]", "TorresHybird_ECAN_r8::BMS1::BMS_Current[A]"),
+        preferred_base=("bms_current", "battcurr", "packcurr", "bms_packcurr", "dcbuscurr", "vf_canin_dccurr"),
+    )
+    if not volt_col or not curr_col:
+        return df, False
+
+    v_ser = pd.to_numeric(df[volt_col], errors="coerce").ffill()
+    i_ser = pd.to_numeric(df[curr_col], errors="coerce").ffill()
+    power_w = (v_ser * i_ser).round(2)
+
+    time_col = "Time_s" if "Time_s" in df.columns else detect_time_column(cols)
+    t_s = pd.to_numeric(df[time_col], errors="coerce").fillna(0.0)
+    dt_h = t_s.diff().fillna(0.0).clip(lower=0.0) / 3600.0
+    energy_wh = (power_w.fillna(0.0) * dt_h).cumsum().round(4)
+
+    df[CALC_POWER_COL] = power_w
+    df[CALC_ENERGY_COL] = energy_wh
+
+    # 공식 매핑 컬럼들 바로 뒤(30·31번 위치)에 배치
+    ordered_existing = [c for c in df.columns if c not in (CALC_POWER_COL, CALC_ENERGY_COL)]
+    mapped_display_set = {v.strip().lower() for v in CSV_RENAME_MAP.values()}
+    insert_at = 1
+    for idx, col in enumerate(ordered_existing):
+        if idx == 0:
+            continue
+        prio = get_csv_rename_priority(col)
+        if str(col).strip().lower() in mapped_display_set or (prio is not None and prio < 1_000_000):
+            insert_at = idx + 1
+    new_order = ordered_existing[:insert_at] + [CALC_POWER_COL, CALC_ENERGY_COL] + ordered_existing[insert_at:]
+    return df[new_order], True
 
 
 def _extract_signal_basename(col: str) -> str:
@@ -2817,6 +2887,9 @@ class BLFToCSVWorker(QThread):
         self._emit_step_progress(f"{prefix}CSV 파일 저장 중...", 92, done_bytes, src_bytes, total_bytes, is_batch)
         active_cols = ["Time_s"] + [c for c in all_cols if c in seen_data_cols]
         df = pd.DataFrame(rows, columns=active_cols)
+        df, added_pe = _append_power_energy_columns(df)
+        if added_pe:
+            self.log_msg.emit("  => 계산 컬럼 자동 추가: 전력[W] = 전압(V) × 전류(A), 전력량[Wh] = ∑전력(W) × 시간(h)")
         df.to_csv(out_csv, index=False, encoding="utf-8-sig")
 
         out_mb = os.path.getsize(out_csv) / 1024 / 1024
