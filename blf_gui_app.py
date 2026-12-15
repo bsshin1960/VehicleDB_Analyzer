@@ -4490,73 +4490,147 @@ class BLFAnalyzerWindow(QMainWindow):
             if csvs:
                 self._set_csv(os.path.abspath(csvs[0]), load_cols=True)
 
+    @staticmethod
+    def _parse_multi_paths(raw_text: str) -> list[str]:
+        """입력창의 단일 경로 또는 ';'로 구분된 다중 파일 경로를 리스트로 반환합니다."""
+        txt = (raw_text or "").strip()
+        if not txt:
+            return []
+        if os.path.exists(txt):
+            return [txt]
+        parts = [p.strip() for p in txt.split(";") if p.strip()]
+        return parts
+
+    def _set_vsb_files(self, files: list[str]):
+        ordered = sorted({os.path.abspath(p) for p in files if p}, key=_natural_sort_key)
+        if not ordered:
+            return
+        if len(ordered) == 1:
+            self._set_vsb(ordered[0])
+            return
+        self.ed_vsb.setText("; ".join(ordered))
+        self.ed_vsb.setToolTip("\n".join(ordered))
+        self.ed_blf.clear()
+        self.ed_csv.clear()
+        self.xlsx_path = ""
+        self.btn_open_xlsx.setEnabled(False)
+        self._auto_detect_dbc_for_dir(os.path.dirname(ordered[0]))
+
+    def _set_blf_files(self, files: list[str]):
+        ordered = sorted({os.path.abspath(p) for p in files if p}, key=_natural_sort_key)
+        if not ordered:
+            return
+        if len(ordered) == 1:
+            self._set_blf(ordered[0])
+            return
+        self.ed_blf.setText("; ".join(ordered))
+        self.ed_blf.setToolTip("\n".join(ordered))
+        self.ed_csv.clear()
+        self.xlsx_path = ""
+        self.btn_open_xlsx.setEnabled(False)
+        self._auto_detect_dbc_for_dir(os.path.dirname(ordered[0]))
+
+    def _set_csv_files(self, files: list[str], load_cols: bool = True):
+        ordered = sorted({os.path.abspath(p) for p in files if p}, key=_natural_sort_key)
+        if not ordered:
+            return
+        if len(ordered) == 1:
+            self._set_csv(ordered[0], load_cols=load_cols)
+            return
+        self.ed_csv.setText("; ".join(ordered))
+        self.ed_csv.setToolTip("\n".join(ordered))
+        self.xlsx_path = ""
+        self.btn_open_xlsx.setEnabled(False)
+        self._auto_detect_dbc_for_dir(os.path.dirname(ordered[0]))
+        if load_cols and os.path.isfile(ordered[0]):
+            self._load_csv_columns(ordered[0])
+
     def _handle_dropped_paths(self, paths: list[str]):
         handled = False
+        dropped_vsb: list[str] = []
+        dropped_blf: list[str] = []
+        dropped_csv: list[str] = []
+        dropped_dirs: list[str] = []
         for p in paths:
             ap = os.path.abspath(p)
-            if os.path.isfile(ap) and ap.lower().endswith(".vsb"):
-                self._set_vsb(ap)
-                self.log(f"[드래그 입력] VSB: {ap}")
-                self.set_status("VSB 파일이 입력되었습니다. [① VSB → BLF 변환 실행] 버튼을 눌러주세요.", 0)
-                handled = True
-            elif os.path.isfile(ap) and ap.lower().endswith(".blf"):
-                self._set_blf(ap)
-                self.log(f"[드래그 입력] BLF: {ap}")
-                self.set_status("BLF 파일이 입력되었습니다. [② BLF → CSV 변환 실행] 버튼을 눌러주세요.", 0)
-                handled = True
-            elif os.path.isfile(ap) and ap.lower().endswith(".csv"):
-                self._set_csv(ap, load_cols=True)
-                self.log(f"[드래그 입력] CSV: {ap}")
-                self.set_status("CSV 파일이 로드되었습니다. 원하는 차량 데이터를 선택하고 [③ 엑셀 생성 + 그래프 그리기]를 눌러주세요.", 0)
-                handled = True
+            if os.path.isfile(ap):
+                low = ap.lower()
+                if low.endswith(".vsb"):
+                    dropped_vsb.append(ap)
+                elif low.endswith(".blf"):
+                    dropped_blf.append(ap)
+                elif low.endswith(".csv"):
+                    dropped_csv.append(ap)
             elif os.path.isdir(ap):
-                vsb_files = _find_vsb_files_in_dir(ap)
-                blf_files = _find_blf_files_in_dir(ap)
-                csv_files = _find_csv_files_in_dir(ap)
-                dbc_cnt = len(glob.glob(os.path.join(ap, "*.dbc")))
-                if vsb_files:
-                    self._set_vsb_dir(ap)
-                    self.log(f"[드래그 입력] VSB 폴더: {ap} (.vsb {len(vsb_files)}개)")
+                dropped_dirs.append(ap)
+
+        if dropped_vsb:
+            self._set_vsb_files(dropped_vsb)
+            self.log(f"[드래그 입력] VSB {len(dropped_vsb)}개: {', '.join(os.path.basename(x) for x in dropped_vsb[:5])}")
+            self.set_status(f"VSB 파일 {len(dropped_vsb)}개가 입력되었습니다. [① VSB → BLF 변환 실행] 버튼을 눌러주세요.", 0)
+            handled = True
+        if dropped_blf:
+            self._set_blf_files(dropped_blf)
+            self.log(f"[드래그 입력] BLF {len(dropped_blf)}개: {', '.join(os.path.basename(x) for x in dropped_blf[:5])}")
+            if not dropped_vsb:
+                self.set_status(f"BLF 파일 {len(dropped_blf)}개가 입력되었습니다. [② BLF → CSV 변환 실행] 버튼을 눌러주세요.", 0)
+            handled = True
+        if dropped_csv:
+            self._set_csv_files(dropped_csv, load_cols=True)
+            self.log(f"[드래그 입력] CSV {len(dropped_csv)}개: {', '.join(os.path.basename(x) for x in dropped_csv[:5])}")
+            if not dropped_vsb and not dropped_blf:
+                self.set_status(f"CSV 파일 {len(dropped_csv)}개가 로드되었습니다. 원하는 차량 데이터를 선택하고 [③ 차트 그리기]를 눌러주세요.", 0)
+            handled = True
+
+        for ap in dropped_dirs:
+            vsb_files = _find_vsb_files_in_dir(ap)
+            blf_files = _find_blf_files_in_dir(ap)
+            csv_files = _find_csv_files_in_dir(ap)
+            dbc_cnt = len(glob.glob(os.path.join(ap, "*.dbc")))
+            if vsb_files:
+                self._set_vsb_dir(ap)
+                self.log(f"[드래그 입력] VSB 폴더: {ap} (.vsb {len(vsb_files)}개)")
+                self.set_status(
+                    f"VSB 폴더가 입력되었습니다 (.vsb {len(vsb_files)}개). [① VSB → BLF 변환 실행] 버튼을 눌러주세요.",
+                    0,
+                )
+                handled = True
+            if blf_files:
+                self._set_blf_dir(ap)
+                self.log(f"[드래그 입력] BLF 폴더: {ap} (.blf {len(blf_files)}개)")
+                if not vsb_files:
                     self.set_status(
-                        f"VSB 폴더가 입력되었습니다 (.vsb {len(vsb_files)}개). [① VSB → BLF 변환 실행] 버튼을 눌러주세요.",
+                        f"BLF 폴더가 입력되었습니다 (.blf {len(blf_files)}개). [② BLF → CSV 변환 실행] 버튼을 눌러주세요.",
                         0,
                     )
-                    handled = True
-                if blf_files:
-                    self._set_blf_dir(ap)
-                    self.log(f"[드래그 입력] BLF 폴더: {ap} (.blf {len(blf_files)}개)")
-                    if not vsb_files:
-                        self.set_status(
-                            f"BLF 폴더가 입력되었습니다 (.blf {len(blf_files)}개). [② BLF → CSV 변환 실행] 버튼을 눌러주세요.",
-                            0,
-                        )
-                    handled = True
-                if csv_files:
-                    self._set_csv_dir(ap, load_cols=True)
-                    self.log(f"[드래그 입력] CSV 폴더: {ap} (.csv {len(csv_files)}개)")
-                    if not vsb_files and not blf_files:
-                        self.set_status(
-                            f"CSV 폴더가 입력되었습니다 (.csv {len(csv_files)}개). 차량 데이터를 선택하고 [③ 엑셀 생성 + 그래프 그리기]를 눌러주세요.",
-                            0,
-                        )
-                    handled = True
-                if dbc_cnt > 0 or (not vsb_files and not blf_files and not csv_files):
-                    self.ed_dbc.setText(ap)
-                    self.log(f"[드래그 입력] DBC 폴더: {ap} (.dbc {dbc_cnt}개)")
-                    if self.list_signals.count() > 0:
-                        self._ensure_dbc_units_loaded()
-                        self._refresh_list_labels()
-                    handled = True
+                handled = True
+            if csv_files:
+                self._set_csv_dir(ap, load_cols=True)
+                self.log(f"[드래그 입력] CSV 폴더: {ap} (.csv {len(csv_files)}개)")
+                if not vsb_files and not blf_files:
+                    self.set_status(
+                        f"CSV 폴더가 입력되었습니다 (.csv {len(csv_files)}개). 차량 데이터를 선택하고 [③ 엑셀 생성 + 그래프 그리기]를 눌러주세요.",
+                        0,
+                    )
+                handled = True
+            if dbc_cnt > 0 or (not vsb_files and not blf_files and not csv_files):
+                self.ed_dbc.setText(ap)
+                self.log(f"[드래그 입력] DBC 폴더: {ap} (.dbc {dbc_cnt}개)")
+                if self.list_signals.count() > 0:
+                    self._ensure_dbc_units_loaded()
+                    self._refresh_list_labels()
+                handled = True
 
         if not handled:
             QMessageBox.warning(self, "파일 형식 확인", ".vsb 파일/폴더, .blf 파일/폴더, .csv 파일/폴더 또는 DBC 폴더를 선택해 주세요.")
 
     def _dir_from_edit(self, line_edit: QLineEdit) -> str:
-        cur = line_edit.text().strip()
-        if cur:
-            if os.path.isdir(cur):
-                return cur
-            parent = os.path.dirname(cur)
+        paths = self._parse_multi_paths(line_edit.text())
+        if paths:
+            first = paths[0]
+            if os.path.isdir(first):
+                return first
+            parent = os.path.dirname(first)
             if os.path.isdir(parent):
                 return parent
         return self.script_dir
@@ -4773,12 +4847,27 @@ class BLFAnalyzerWindow(QMainWindow):
 
     def _browse_vsb(self):
         start_dir = self._vsb_start_dir()
-        p, _ = QFileDialog.getOpenFileName(self, "VSB 파일 선택", start_dir, "Vehicle Spy VSB 파일 (*.vsb);;모든 파일 (*.*)")
-        if p:
-            ap = os.path.abspath(p)
-            self._set_vsb(ap)
-            self.log(f"[파일 선택] VSB: {ap}")
-            self.set_status("VSB 파일이 선택되었습니다. [① VSB → BLF 변환 실행] 버튼을 눌러주세요.", 0)
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "VSB 파일 선택 (Ctrl/Shift로 다중 선택 가능)",
+            start_dir,
+            "Vehicle Spy VSB 파일 (*.vsb);;모든 파일 (*.*)",
+        )
+        if files:
+            ordered = sorted({os.path.abspath(p) for p in files}, key=_natural_sort_key)
+            self._set_vsb_files(ordered)
+            if len(ordered) == 1:
+                self.log(f"[파일 선택] VSB: {ordered[0]}")
+                self.set_status("VSB 파일이 선택되었습니다. [① VSB → BLF 변환 실행] 버튼을 눌러주세요.", 0)
+            else:
+                preview = ", ".join(os.path.basename(p) for p in ordered[:5])
+                if len(ordered) > 5:
+                    preview += f" 외 {len(ordered) - 5}개"
+                self.log(f"[다중 파일 선택] VSB {len(ordered)}개: {preview}")
+                self.set_status(
+                    f"VSB 파일 {len(ordered)}개가 선택되었습니다. [① VSB → BLF 변환 실행] 버튼을 눌러주세요.",
+                    0,
+                )
 
     def _browse_vsb_dir(self):
         d = QFileDialog.getExistingDirectory(self, "VSB 파일이 들어있는 폴더 선택", self._vsb_start_dir())
@@ -4801,12 +4890,27 @@ class BLFAnalyzerWindow(QMainWindow):
 
     def _browse_blf(self):
         start_dir = self._blf_start_dir()
-        p, _ = QFileDialog.getOpenFileName(self, "BLF 파일 선택", start_dir, "CAN BLF 파일 (*.blf);;모든 파일 (*.*)")
-        if p:
-            ap = os.path.abspath(p)
-            self._set_blf(ap)
-            self.log(f"[파일 선택] BLF: {ap}")
-            self.set_status("BLF 파일이 선택되었습니다. [② BLF → CSV 변환 실행] 버튼을 눌러주세요.", 0)
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "BLF 파일 선택 (Ctrl/Shift로 다중 선택 가능)",
+            start_dir,
+            "CAN BLF 파일 (*.blf);;모든 파일 (*.*)",
+        )
+        if files:
+            ordered = sorted({os.path.abspath(p) for p in files}, key=_natural_sort_key)
+            self._set_blf_files(ordered)
+            if len(ordered) == 1:
+                self.log(f"[파일 선택] BLF: {ordered[0]}")
+                self.set_status("BLF 파일이 선택되었습니다. [② BLF → CSV 변환 실행] 버튼을 눌러주세요.", 0)
+            else:
+                preview = ", ".join(os.path.basename(p) for p in ordered[:5])
+                if len(ordered) > 5:
+                    preview += f" 외 {len(ordered) - 5}개"
+                self.log(f"[다중 파일 선택] BLF {len(ordered)}개: {preview}")
+                self.set_status(
+                    f"BLF 파일 {len(ordered)}개가 선택되었습니다. [② BLF → CSV 변환 실행] 버튼을 눌러주세요.",
+                    0,
+                )
 
     def _browse_blf_dir(self):
         d = QFileDialog.getExistingDirectory(self, "BLF 파일이 들어있는 폴더 선택", self._blf_start_dir())
@@ -4840,11 +4944,26 @@ class BLFAnalyzerWindow(QMainWindow):
 
     def _browse_csv(self):
         start_dir = self._csv_start_dir()
-        p, _ = QFileDialog.getOpenFileName(self, "CSV 파일 선택", start_dir, "CSV 파일 (*.csv);;모든 파일 (*.*)")
-        if p:
-            ap = os.path.abspath(p)
-            self._set_csv(ap, load_cols=True)
-            self.log(f"[파일 선택] CSV: {ap}")
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "CSV 파일 선택 (Ctrl/Shift로 다중 선택 가능)",
+            start_dir,
+            "CSV 파일 (*.csv);;모든 파일 (*.*)",
+        )
+        if files:
+            ordered = sorted({os.path.abspath(p) for p in files}, key=_natural_sort_key)
+            self._set_csv_files(ordered, load_cols=True)
+            if len(ordered) == 1:
+                self.log(f"[파일 선택] CSV: {ordered[0]}")
+            else:
+                preview = ", ".join(os.path.basename(p) for p in ordered[:5])
+                if len(ordered) > 5:
+                    preview += f" 외 {len(ordered) - 5}개"
+                self.log(f"[다중 파일 선택] CSV {len(ordered)}개: {preview}")
+                self.set_status(
+                    f"CSV 파일 {len(ordered)}개가 선택되었습니다. 차량 데이터를 선택하고 [③ 차트 그리기]를 눌러주세요.",
+                    0,
+                )
 
     def _browse_csv_dir(self):
         d = QFileDialog.getExistingDirectory(self, "CSV 파일이 들어있는 폴더 선택", self._csv_start_dir())
@@ -5392,6 +5511,11 @@ class BLFAnalyzerWindow(QMainWindow):
 
     def _apply_cloud_selection(self, payload: dict):
         local_path = str(payload.get("local_path") or "").strip()
+        raw_local_paths = [
+            os.path.abspath(str(p))
+            for p in (payload.get("local_paths") or [])
+            if p and os.path.isfile(str(p))
+        ]
         local_root = str(payload.get("local_root") or local_path).strip()
         is_folder = bool(payload.get("is_folder"))
         drive_folder_id = str(payload.get("drive_folder_id") or "").strip()
@@ -5418,6 +5542,24 @@ class BLFAnalyzerWindow(QMainWindow):
             else:
                 self._set_vsb_dir(local_path)
                 applied_desc = "폴더"
+        elif len(raw_local_paths) > 1:
+            c_vsb = [p for p in raw_local_paths if p.lower().endswith(".vsb")]
+            c_blf = [p for p in raw_local_paths if p.lower().endswith(".blf")]
+            c_csv = [p for p in raw_local_paths if p.lower().endswith(".csv")]
+            parts_desc: list[str] = []
+            if c_vsb:
+                self._set_vsb_files(c_vsb)
+                parts_desc.append(f"VSB {len(c_vsb)}개")
+            if c_blf:
+                self._set_blf_files(c_blf)
+                parts_desc.append(f"BLF {len(c_blf)}개")
+            if c_csv:
+                self._set_csv_files(c_csv, load_cols=True)
+                parts_desc.append(f"CSV {len(c_csv)}개")
+            if not parts_desc:
+                self._set_vsb_files(raw_local_paths)
+                parts_desc.append(f"파일 {len(raw_local_paths)}개")
+            applied_desc = " + ".join(parts_desc)
         elif os.path.isfile(local_path):
             ext = os.path.splitext(local_path)[1].lower()
             if ext == ".vsb":
@@ -5511,28 +5653,102 @@ class BLFAnalyzerWindow(QMainWindow):
         )
         self._start_next_cloud_upload()
 
+    # ---------- 동일 출력 파일 존재 시 한글 확인 팝업 ----------
+    def _confirm_existing_outputs(
+        self,
+        input_files: list[str],
+        out_ext: str,
+        kind_label: str,
+    ) -> list[str] | None:
+        """변환 대상 중 저장 폴더에 동일한 출력 파일이 이미 있으면 건너뛰기/덮어쓰기/취소를 묻는다."""
+        existing: list[tuple[str, str]] = []
+        new_only: list[str] = []
+        for in_path in input_files:
+            out_path = os.path.splitext(in_path)[0] + out_ext
+            if os.path.isfile(out_path):
+                existing.append((in_path, out_path))
+            else:
+                new_only.append(in_path)
+
+        if not existing:
+            return input_files
+
+        preview_lines = [f"• {os.path.basename(out_p)}" for _, out_p in existing[:8]]
+        if len(existing) > 8:
+            preview_lines.append(f"... 외 {len(existing) - 8}개")
+        preview_txt = "\n".join(preview_lines)
+
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Question)
+        msg.setWindowTitle("동일한 파일이 이미 존재합니다")
+        msg.setText(
+            f"저장 폴더에 동일한 이름의 {kind_label} 파일이 이미 {len(existing)}개 존재합니다.\n"
+            "기존 파일을 덮어쓰지 않고 건너뛸까요(건너뛰기)?"
+        )
+        msg.setInformativeText(
+            f"[이미 존재하는 파일]\n{preview_txt}\n\n"
+            "• [건너뛰기]: 기존 파일은 유지하고 없는 파일만 변환합니다.\n"
+            "• [덮어쓰기]: 기존 파일을 새 변환 결과로 덮어씁니다.\n"
+            "• [취소]: 변환 작업을 중단합니다."
+        )
+        btn_skip = msg.addButton("건너뛰기", QMessageBox.ButtonRole.AcceptRole)
+        btn_overwrite = msg.addButton("덮어쓰기", QMessageBox.ButtonRole.DestructiveRole)
+        btn_cancel = msg.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        msg.setDefaultButton(btn_skip)
+        msg.exec()
+
+        clicked = msg.clickedButton()
+        if clicked == btn_cancel or clicked is None:
+            self.set_status("사용자가 변환을 취소했습니다.", 0)
+            return None
+        if clicked == btn_overwrite:
+            self.log(f"[중복 파일 처리] 기존 {kind_label} {len(existing)}개 덮어쓰기 선택")
+            return input_files
+        # 건너뛰기 선택
+        if not new_only:
+            self.log(f"[중복 파일 처리] 대상 {len(existing)}개 모두 이미 존재하여 변환을 건너뛰었습니다.")
+            QMessageBox.information(
+                self,
+                "변환 건너뛰기 완료",
+                f"선택한 모든 {kind_label} 파일({len(existing)}개)이 저장 폴더에 이미 존재하여 변환을 건너뛰었습니다.",
+            )
+            return None
+        self.log(f"[중복 파일 처리] 기존 {kind_label} {len(existing)}개 건너뛰기 → 신규 {len(new_only)}개만 변환")
+        return new_only
+
     # ---------- ① VSB -> BLF 실행 ----------
     def _run_step0_blf(self):
         if self._worker and self._worker.isRunning():
             return
-        vsb_target = self.ed_vsb.text().strip()
-        if not vsb_target:
+        vsb_paths = self._parse_multi_paths(self.ed_vsb.text())
+        if not vsb_paths:
             QMessageBox.warning(self, "경로 확인", "변환할 .vsb 파일 또는 .vsb 폴더를 먼저 선택해 주세요.")
             return
 
-        if os.path.isdir(vsb_target):
-            vsb_files = _find_vsb_files_in_dir(vsb_target)
+        from_folder = False
+        if len(vsb_paths) == 1 and os.path.isdir(vsb_paths[0]):
+            vsb_files = _find_vsb_files_in_dir(vsb_paths[0])
             if not vsb_files:
-                QMessageBox.warning(self, "VSB 없음", f"선택한 폴더에 .vsb 파일이 없습니다:\n{vsb_target}")
+                QMessageBox.warning(self, "VSB 없음", f"선택한 폴더에 .vsb 파일이 없습니다:\n{vsb_paths[0]}")
                 return
+            from_folder = True
+        else:
+            vsb_files = [os.path.abspath(p) for p in vsb_paths if os.path.isfile(p)]
+            if not vsb_files:
+                QMessageBox.warning(self, "경로 확인", "선택한 .vsb 파일 또는 폴더를 찾을 수 없습니다.")
+                return
+
+        vsb_files = self._confirm_existing_outputs(vsb_files, ".blf", "BLF")
+        if not vsb_files:
+            return
+
+        self._step0_from_folder = from_folder
+        if from_folder or len(vsb_files) > 1:
             self._step0_is_batch = True
             worker = VSBToBLFWorker(vsb_files, from_folder=True)
-        elif os.path.isfile(vsb_target):
-            self._step0_is_batch = False
-            worker = VSBToBLFWorker(vsb_target, from_folder=False)
         else:
-            QMessageBox.warning(self, "경로 확인", "선택한 .vsb 파일 또는 폴더를 찾을 수 없습니다.")
-            return
+            self._step0_is_batch = False
+            worker = VSBToBLFWorker(vsb_files[0], from_folder=False)
 
         self.tabs.setCurrentIndex(2)  # 실행 로그 탭 표시
         self.set_busy(True)
@@ -5547,8 +5763,10 @@ class BLFAnalyzerWindow(QMainWindow):
         self.set_busy(False)
         is_batch = getattr(self, "_step0_is_batch", False) or len(out_blfs) > 1 or bool(failed_items)
         if out_blfs:
-            if is_batch:
+            if getattr(self, "_step0_from_folder", False):
                 self._set_blf_dir(os.path.dirname(out_blfs[0]))
+            elif len(out_blfs) > 1:
+                self._set_blf_files(out_blfs)
             else:
                 self._set_blf(out_blfs[0])
         if is_batch:
@@ -5573,14 +5791,15 @@ class BLFAnalyzerWindow(QMainWindow):
     def _run_step1_csv(self):
         if self._worker and self._worker.isRunning():
             return
-        blf_target = self.ed_blf.text().strip()
+        blf_paths = self._parse_multi_paths(self.ed_blf.text())
         dbc_dir = self.ed_dbc.text().strip()
 
-        if not blf_target:
+        if not blf_paths:
             QMessageBox.warning(self, "경로 확인", "변환할 .blf 파일 또는 .blf 폴더를 먼저 선택해 주세요.")
             return
         if not dbc_dir or not os.path.isdir(dbc_dir):
-            base_dir = blf_target if os.path.isdir(blf_target) else os.path.dirname(blf_target)
+            first_blf = blf_paths[0]
+            base_dir = first_blf if os.path.isdir(first_blf) else os.path.dirname(first_blf)
             if base_dir and os.path.isdir(base_dir):
                 self._auto_detect_dbc_for_dir(base_dir)
                 dbc_dir = self.ed_dbc.text().strip()
@@ -5602,19 +5821,30 @@ class BLFAnalyzerWindow(QMainWindow):
         else:
             r_mode = "raw"
 
-        if os.path.isdir(blf_target):
-            blf_files = _find_blf_files_in_dir(blf_target)
+        from_folder = False
+        if len(blf_paths) == 1 and os.path.isdir(blf_paths[0]):
+            blf_files = _find_blf_files_in_dir(blf_paths[0])
             if not blf_files:
-                QMessageBox.warning(self, "BLF 없음", f"선택한 폴더에 .blf 파일이 없습니다:\n{blf_target}")
+                QMessageBox.warning(self, "BLF 없음", f"선택한 폴더에 .blf 파일이 없습니다:\n{blf_paths[0]}")
                 return
+            from_folder = True
+        else:
+            blf_files = [os.path.abspath(p) for p in blf_paths if os.path.isfile(p)]
+            if not blf_files:
+                QMessageBox.warning(self, "경로 확인", "선택한 .blf 파일 또는 폴더를 찾을 수 없습니다.")
+                return
+
+        blf_files = self._confirm_existing_outputs(blf_files, ".csv", "CSV")
+        if not blf_files:
+            return
+
+        self._step1_from_folder = from_folder
+        if from_folder or len(blf_files) > 1:
             self._step1_is_batch = True
             worker = BLFToCSVWorker(blf_files, dbc_paths, r_mode, from_folder=True)
-        elif os.path.isfile(blf_target):
-            self._step1_is_batch = False
-            worker = BLFToCSVWorker(blf_target, dbc_paths, r_mode, from_folder=False)
         else:
-            QMessageBox.warning(self, "경로 확인", "선택한 .blf 파일 또는 폴더를 찾을 수 없습니다.")
-            return
+            self._step1_is_batch = False
+            worker = BLFToCSVWorker(blf_files[0], dbc_paths, r_mode, from_folder=False)
 
         self.tabs.setCurrentIndex(2)  # 실행 로그 탭 표시
         self.set_busy(True)
@@ -5629,8 +5859,10 @@ class BLFAnalyzerWindow(QMainWindow):
         self.set_busy(False)
         is_batch = getattr(self, "_step1_is_batch", False) or len(out_csvs) > 1 or bool(failed_items)
         if out_csvs:
-            if is_batch:
+            if getattr(self, "_step1_from_folder", False):
                 self._set_csv_dir(os.path.dirname(out_csvs[0]), load_cols=True)
+            elif len(out_csvs) > 1:
+                self._set_csv_files(out_csvs, load_cols=True)
             else:
                 self._set_csv(out_csvs[0], load_cols=True)
         if is_batch:
@@ -5655,24 +5887,30 @@ class BLFAnalyzerWindow(QMainWindow):
     def _run_step2_excel_and_chart(self):
         if self._worker and self._worker.isRunning():
             return
-        csv_target = self.ed_csv.text().strip()
-        if not csv_target:
+        csv_paths = self._parse_multi_paths(self.ed_csv.text())
+        if not csv_paths:
             QMessageBox.warning(self, "CSV 확인", "먼저 ② BLF → CSV 변환을 실행하거나 기존 CSV 파일 또는 폴더를 선택해 주세요.")
             return
 
-        if os.path.isdir(csv_target):
-            csv_files = _find_csv_files_in_dir(csv_target)
+        if len(csv_paths) == 1 and os.path.isdir(csv_paths[0]):
+            csv_files = _find_csv_files_in_dir(csv_paths[0])
             if not csv_files:
-                QMessageBox.warning(self, "CSV 없음", f"선택한 폴더에 .csv 파일이 없습니다:\n{csv_target}")
+                QMessageBox.warning(self, "CSV 없음", f"선택한 폴더에 .csv 파일이 없습니다:\n{csv_paths[0]}")
                 return
-            csv_input: str | list[str] = csv_files
             from_folder = True
-        elif os.path.isfile(csv_target):
-            csv_input = csv_target
-            from_folder = False
         else:
-            QMessageBox.warning(self, "CSV 확인", "선택한 .csv 파일 또는 폴더를 찾을 수 없습니다.")
+            csv_files = [os.path.abspath(p) for p in csv_paths if os.path.isfile(p)]
+            if not csv_files:
+                QMessageBox.warning(self, "CSV 확인", "선택한 .csv 파일 또는 폴더를 찾을 수 없습니다.")
+                return
+            from_folder = len(csv_files) > 1
+
+        csv_files = self._confirm_existing_outputs(csv_files, ".xlsx", "엑셀(XLSX)")
+        if not csv_files:
             return
+
+        csv_input: str | list[str] = csv_files if (from_folder or len(csv_files) > 1) else csv_files[0]
+        from_folder = from_folder or len(csv_files) > 1
 
         selected = self._get_selected_signals()
         if from_folder and self.active_core_preset_signals:

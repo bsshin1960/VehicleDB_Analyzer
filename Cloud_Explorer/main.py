@@ -90,15 +90,11 @@ def main() -> int:
         probe.disconnectFromServer()
         return 0
 
-    # 2. 하루 1회 이름 인증 (당일 세션 유효 시 자동 통과)
-    current_user = load_today_session()
-    if current_user:
-        append_audit_log(current_user, "자동 로그인", "당일 세션 유지")
-    else:
-        login_dlg = UserLoginDialog()
-        if login_dlg.exec() != UserLoginDialog.DialogCode.Accepted or not login_dlg.authenticated_user:
-            return 0
-        current_user = login_dlg.authenticated_user
+    # 2. 새 프로세스 시작 시 항상 이름 인증 (램 상주 중 재실행은 위 1번에서 인증 없이 즉시 복원)
+    login_dlg = UserLoginDialog()
+    if login_dlg.exec() != UserLoginDialog.DialogCode.Accepted or not login_dlg.authenticated_user:
+        return 0
+    current_user = login_dlg.authenticated_user
 
     if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)

@@ -259,6 +259,7 @@ class CloudExplorerWindow(QMainWindow):
         self._really_quit: bool = False
         self._tray_notified: bool = False
         self._tray: Optional[QSystemTrayIcon] = None
+        self._act_tray_logs: Optional[QAction] = None
 
         self._select_output_path: str = select_output_path or os.path.join(
             tempfile.gettempdir(), "VehicleDB_Analyzer_cloud_selection.json"
@@ -293,6 +294,12 @@ class CloudExplorerWindow(QMainWindow):
         lbl_title.setObjectName("HeaderTitle")
         h_lay.addWidget(lbl_title)
         h_lay.addStretch(1)
+
+        self.btn_admin_logs = QPushButton("⚙ 관리자")
+        self.btn_admin_logs.setObjectName("TogglePaneBtn")
+        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용: 접속 로그 조회 및 승인 사용자 추가·삭제")
+        self.btn_admin_logs.clicked.connect(self._open_admin_logs_silent)
+        h_lay.addWidget(self.btn_admin_logs)
 
         root.addWidget(header)
 
@@ -423,6 +430,10 @@ class CloudExplorerWindow(QMainWindow):
         act_open.triggered.connect(lambda: self.show_and_activate())
         menu.addAction(act_open)
 
+        self._act_tray_logs = QAction("⚙ 관리자 메뉴 (로그 / 사용자 관리)", self)
+        self._act_tray_logs.triggered.connect(self._open_admin_logs_silent)
+        menu.addAction(self._act_tray_logs)
+
         menu.addSeparator()
         act_quit = QAction("완전 종료", self)
         act_quit.triggered.connect(self._quit_app)
@@ -432,7 +443,7 @@ class CloudExplorerWindow(QMainWindow):
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
 
-        # 관리자 전용 비밀 단축키 (화면/메뉴에 일절 표시하지 않음)
+        # 관리자 전용 단축키 및 사용자 전환 단축키
         self._sc_admin = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
         self._sc_admin.activated.connect(self._open_admin_logs_silent)
         self._sc_switch = QShortcut(QKeySequence("Ctrl+Shift+U"), self)
@@ -446,7 +457,11 @@ class CloudExplorerWindow(QMainWindow):
             self.show_and_activate()
 
     def _refresh_user_ui(self) -> None:
+        is_admin = is_admin_user(self._current_user)
         self.setWindowTitle("Cloud Explorer")
+        self.btn_admin_logs.setVisible(is_admin)
+        if self._act_tray_logs is not None:
+            self._act_tray_logs.setVisible(is_admin)
 
     def _ensure_today_auth(self) -> bool:
         """자정이 지나 날짜가 바뀐 경우 당일 1회 재인증을 수행한다."""
@@ -467,15 +482,13 @@ class CloudExplorerWindow(QMainWindow):
         return False
 
     def show_and_activate(self, select_output_path: Optional[str] = None) -> None:
-        """트레이/최소화 상태의 기존 창을 즉시 복원하고 포커스를 부여한다."""
+        """램 상주(트레이/최소화) 상태의 기존 창을 재인증 없이 즉시 복원한다."""
         if select_output_path:
             self._select_output_path = select_output_path
-        if not self._ensure_today_auth():
-            return
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        append_audit_log(self._current_user, "창 복원", "단일 인스턴스 즉시 활성화")
+        append_audit_log(self._current_user, "창 복원", "램 상주 단일 인스턴스 즉시 활성화")
 
     def _open_admin_logs_silent(self) -> None:
         """관리자(신보성) 로그인 상태일 때만 조용히 관리자 창을 연다 (일반 사용자는 무반응)."""
@@ -498,6 +511,7 @@ class CloudExplorerWindow(QMainWindow):
 
     def _quit_app(self) -> None:
         append_audit_log(self._current_user, "완전 종료", "트레이 메뉴에서 종료")
+        clear_session()
         self._really_quit = True
         if self._tray is not None:
             self._tray.hide()
@@ -1036,19 +1050,27 @@ class CloudExplorerWindow(QMainWindow):
 
         entries = self.drive_pane.selected_entries()
         selected_current_folder = False
+        download_entries: list[DriveEntry] = []
         if entries:
-            entry = entries[0]
+            file_entries = [e for e in entries if not e.is_folder]
+            if len(entries) > 1 and file_entries:
+                download_entries = file_entries
+                entry = file_entries[0]
+            else:
+                entry = entries[0]
+                download_entries = [entry]
         elif not self._in_search_mode and len(self._stack) > 1:
             cur_id, cur_name = self._stack[-1]
             if not cur_id:
                 return
             entry = DriveEntry(id=cur_id, name=cur_name, mime_type=FOLDER_MIME)
+            download_entries = [entry]
             selected_current_folder = True
         else:
             QMessageBox.information(
                 self,
                 "항목 선택",
-                "구글 드라이브에서 선택할 폴더나 파일(.vsb / .blf)을 먼저 클릭해 주세요.",
+                "구글 드라이브에서 선택할 폴더나 파일(.vsb / .blf / .csv)을 먼저 클릭해 주세요.",
             )
             return
 
@@ -1071,15 +1093,21 @@ class CloudExplorerWindow(QMainWindow):
             local_root = local_target
             download_dest = work_parent
             is_folder = True
+            entry_display_name = entry.name
         else:
             drive_folder_id = None if self._in_search_mode else self._current_folder_id()
             if not drive_folder_id:
                 drive_folder_id = self._client.get_parent_folder_id(entry.id) or "root"
+            entry_display_name = (
+                f"{entry.name} 외 {len(download_entries) - 1}개"
+                if len(download_entries) > 1
+                else entry.name
+            )
             if self._in_search_mode:
-                drive_display_path = entry.name
+                drive_display_path = entry_display_name
                 folder_label = sanitize_filename(drive_folder_id)
             else:
-                drive_display_path = f"{self._build_path_text()} / {entry.name}"
+                drive_display_path = f"{self._build_path_text()} / {entry_display_name}"
                 folder_label = sanitize_filename(self._stack[-1][1]) if len(self._stack) > 1 else sanitize_filename(drive_folder_id)
             work_dir = os.path.join(base_work_root, sanitize_filename(drive_folder_id), folder_label)
             local_target = ""
@@ -1090,13 +1118,13 @@ class CloudExplorerWindow(QMainWindow):
         meta = {
             "drive_folder_id": drive_folder_id,
             "drive_display_path": drive_display_path,
-            "drive_entry_name": entry.name,
+            "drive_entry_name": entry_display_name,
             "is_folder": is_folder,
             "local_target": local_target,
             "local_root": local_root,
         }
 
-        self._set_busy(True, f"분석기 연동 준비 중: {entry.name} 다운로드 중...")
+        self._set_busy(True, f"분석기 연동 준비 중: {entry_display_name} 다운로드 중...")
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setVisible(True)
@@ -1104,7 +1132,7 @@ class CloudExplorerWindow(QMainWindow):
         self.btn_cancel_task.setVisible(True)
         self._worker = TaskWorker(
             self._client.download_entries_to_dir,
-            [entry],
+            download_entries,
             download_dest,
             pass_progress=True,
             pass_cancel=True,
@@ -1134,6 +1162,7 @@ class CloudExplorerWindow(QMainWindow):
         payload = {
             "timestamp": time.time(),
             "local_path": os.path.abspath(local_path),
+            "local_paths": [os.path.abspath(p) for p in saved_paths] if not is_folder else [],
             "local_root": os.path.abspath(meta.get("local_root") or local_path),
             "is_folder": is_folder,
             "drive_folder_id": meta.get("drive_folder_id") or "",

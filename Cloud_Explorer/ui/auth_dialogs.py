@@ -122,7 +122,8 @@ class UserLoginDialog(QDialog):
 
         info_txt = subtitle or (
             "승인된 사용자 이름을 입력해 주세요.\n"
-            "오늘 한 번 인증하면 당일에는 다시 묻지 않습니다."
+            "트레이에 실행(램 상주) 중인 동안에는 다시 묻지 않으며,\n"
+            "완전 종료 후 다시 실행할 때 인증이 필요합니다."
         )
         lbl_sub = QLabel(info_txt)
         lbl_sub.setObjectName("SubLbl")
