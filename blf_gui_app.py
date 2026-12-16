@@ -1074,7 +1074,7 @@ def detect_time_column(columns: list[str]) -> str | None:
     return columns[0]
 
 
-# "CSV 이름 변경.xlsx" 기준 공식 컬럼명 매핑 (기본 내장 — 외부 엑셀 파일이 있으면 동적으로 병합·확장)
+# "CSV 항목 이름 변경.xlsx" 기준 공식 컬럼명 매핑 (기본 내장 — 외부 엑셀 파일이 있으면 동적으로 병합·확장)
 _BUILTIN_CSV_RENAME_MAP: dict[str, str] = {
     "j1939::CCVS1::PTOGovernorState": "PTO상태",
     "j1939::CCVS1::ParkingBrakeSwitch": "주차브레이크스위치",
@@ -1211,7 +1211,7 @@ def _rebuild_csv_rename_indexes():
 
 
 def find_csv_rename_excel() -> str | None:
-    """실행 폴더, 상위 폴더, 하위 VehicleDB_Analyzer 폴더에서 'CSV 이름 변경.xlsx' 경로를 탐색합니다."""
+    """실행 폴더, 상위 폴더, 하위 VehicleDB_Analyzer 폴더에서 'CSV 항목 이름 변경.xlsx' 경로를 탐색합니다."""
     candidates = []
     if getattr(sys, "frozen", False):
         exe_dir = os.path.dirname(os.path.abspath(sys.executable))
@@ -1233,14 +1233,14 @@ def find_csv_rename_excel() -> str | None:
         if nd in seen:
             continue
         seen.add(nd)
-        p = os.path.join(d, "CSV 이름 변경.xlsx")
+        p = os.path.join(d, "CSV 항목 이름 변경.xlsx")
         if os.path.isfile(p):
             return p
     return None
 
 
 def refresh_csv_rename_map() -> str | None:
-    """'CSV 이름 변경.xlsx'가 존재하면 입력된 모든 항목을 읽어 CSV_RENAME_MAP과 인덱스를 최신화합니다."""
+    """'CSV 항목 이름 변경.xlsx'가 존재하면 입력된 모든 항목을 읽어 CSV_RENAME_MAP과 인덱스를 최신화합니다."""
     merged: dict[str, str] = dict(_BUILTIN_CSV_RENAME_MAP)
     xlsx_path = find_csv_rename_excel()
     if xlsx_path:
@@ -1290,7 +1290,7 @@ def refresh_csv_rename_map() -> str | None:
 
 
 def get_default_core_signals() -> list[str]:
-    """★기본핵심항목에 포함될 전체 시그널 목록('CSV 이름 변경.xlsx' 전 항목)을 반환합니다."""
+    """★기본핵심항목에 포함될 전체 시그널 목록('CSV 항목 이름 변경.xlsx' 전 항목)을 반환합니다."""
     out: list[str] = []
     seen_low: set[str] = set()
     for s in list(CSV_RENAME_MAP.keys()) + list(DEFAULT_CORE_SIGNALS):
@@ -1306,7 +1306,7 @@ def get_default_core_signals() -> list[str]:
 
 
 def is_default_core_signal(col: str) -> bool:
-    """해당 CSV 컬럼이 ★기본핵심항목('CSV 이름 변경.xlsx' 전 항목 포함)에 속하는지 판정합니다."""
+    """해당 CSV 컬럼이 ★기본핵심항목('CSV 항목 이름 변경.xlsx' 전 항목 포함)에 속하는지 판정합니다."""
     raw = str(col).strip()
     if not raw:
         return False
@@ -2132,7 +2132,7 @@ class CorePresetDialog(QDialog):
         refresh_csv_rename_map()
         self.list_presets.clear()
 
-        # 기본 내장 핵심 항목 ("CSV 이름 변경.xlsx" 전 항목)
+        # 기본 내장 핵심 항목 ("CSV 항목 이름 변경.xlsx" 전 항목)
         builtin_sigs = get_default_core_signals()
         builtin_cnt = self._count_matched_signals(builtin_sigs)
         it_def = QListWidgetItem(f"★기본핵심항목 ({builtin_cnt}개)")
