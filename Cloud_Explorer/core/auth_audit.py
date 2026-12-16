@@ -14,6 +14,7 @@ from typing import Optional
 from cryptography.fernet import Fernet, InvalidToken
 
 DEFAULT_ALLOWED_USERS: tuple[str, ...] = ("신보성", "이재능", "남봉현", "남달우", "박진우", "김종헌", "나종성")
+ADMIN_USERS: tuple[str, ...] = ("신보성", "남봉현")
 ADMIN_USER: str = "신보성"
 
 _APP_DATA_DIR_NAME = "CloudExplorer"
@@ -59,7 +60,7 @@ def normalize_name(name: str) -> str:
 
 
 def _save_users_encrypted(users: list[str]) -> None:
-    cleaned: list[str] = [ADMIN_USER]
+    cleaned: list[str] = list(ADMIN_USERS)
     for u in users:
         nu = normalize_name(u)
         if nu and nu not in cleaned:
@@ -90,7 +91,7 @@ def get_allowed_users() -> list[str]:
         users = obj.get("users") if isinstance(obj, dict) else None
         if not isinstance(users, list):
             return list(DEFAULT_ALLOWED_USERS)
-        cleaned: list[str] = [ADMIN_USER]
+        cleaned: list[str] = list(ADMIN_USERS)
         for u in users:
             nu = normalize_name(str(u))
             if nu and nu not in cleaned:
@@ -101,9 +102,9 @@ def get_allowed_users() -> list[str]:
 
 
 def add_allowed_user_for_admin(requester: str, new_user: str) -> list[str]:
-    """관리자(신보성) 권한으로 승인 사용자를 추가하고 암호화 저장한다."""
+    """관리자(신보성·남봉현) 권한으로 승인 사용자를 추가하고 암호화 저장한다."""
     if not is_admin_user(requester):
-        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({ADMIN_USER})만 가능합니다.")
+        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({', '.join(ADMIN_USERS)})만 가능합니다.")
     clean = normalize_name(new_user)
     if not clean:
         raise ValueError("추가할 사용자 이름을 입력해 주세요.")
@@ -117,12 +118,12 @@ def add_allowed_user_for_admin(requester: str, new_user: str) -> list[str]:
 
 
 def remove_allowed_user_for_admin(requester: str, target_user: str) -> list[str]:
-    """관리자(신보성) 권한으로 승인 사용자를 삭제하고 암호화 저장한다 (관리자 본인 삭제 불가)."""
+    """관리자(신보성·남봉현) 권한으로 승인 사용자를 삭제하고 암호화 저장한다 (관리자 계정은 삭제 불가)."""
     if not is_admin_user(requester):
-        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({ADMIN_USER})만 가능합니다.")
+        raise PermissionError(f"접근 거부: 사용자 관리는 관리자({', '.join(ADMIN_USERS)})만 가능합니다.")
     clean = normalize_name(target_user)
-    if clean == ADMIN_USER:
-        raise ValueError(f"관리자({ADMIN_USER})는 삭제할 수 없습니다.")
+    if is_admin_user(clean):
+        raise ValueError(f"관리자({clean})는 삭제할 수 없습니다.")
     users = get_allowed_users()
     if clean not in users:
         raise ValueError(f"'{clean}'은(는) 등록된 사용자가 아닙니다.")
@@ -137,7 +138,7 @@ def is_allowed_user(name: str) -> bool:
 
 
 def is_admin_user(name: str) -> bool:
-    return normalize_name(name) == ADMIN_USER
+    return normalize_name(name) in ADMIN_USERS
 
 
 def today_str() -> str:
@@ -215,9 +216,9 @@ def append_audit_log(user: str, action: str, detail: str = "") -> None:
 
 
 def read_audit_logs_for_admin(requester: str) -> list[dict]:
-    """관리자(신보성) 권한을 확인한 뒤 암호화된 접속 로그를 복호화해 반환한다."""
+    """관리자(신보성·남봉현) 권한을 확인한 뒤 암호화된 접속 로그를 복호화해 반환한다."""
     if not is_admin_user(requester):
-        raise PermissionError(f"접근 거부: 로그 파일은 관리자({ADMIN_USER})만 열람할 수 있습니다.")
+        raise PermissionError(f"접근 거부: 로그 파일은 관리자({', '.join(ADMIN_USERS)})만 열람할 수 있습니다.")
 
     path = get_audit_log_path()
     if not os.path.isfile(path):

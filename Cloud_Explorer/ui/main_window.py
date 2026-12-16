@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from core.archive_utils import extract_zip_safe
 from core.auth_audit import (
     ADMIN_USER,
+    ADMIN_USERS,
     append_audit_log,
     clear_session,
     is_admin_user,
@@ -297,7 +298,7 @@ class CloudExplorerWindow(QMainWindow):
 
         self.btn_admin_logs = QPushButton("⚙ 관리자")
         self.btn_admin_logs.setObjectName("TogglePaneBtn")
-        self.btn_admin_logs.setToolTip(f"관리자({ADMIN_USER}) 전용: 접속 로그 조회 및 승인 사용자 추가·삭제")
+        self.btn_admin_logs.setToolTip(f"관리자({', '.join(ADMIN_USERS)}) 전용: 사용 이력 관리 및 승인 사용자 권한 추가·삭제")
         self.btn_admin_logs.clicked.connect(self._open_admin_logs_silent)
         h_lay.addWidget(self.btn_admin_logs)
 

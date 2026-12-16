@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.auth_audit import (
     ADMIN_USER,
+    ADMIN_USERS,
     add_allowed_user_for_admin,
     append_audit_log,
     get_allowed_users,
@@ -195,12 +196,12 @@ class AdminAuditLogDialog(QDialog):
     def __init__(self, requester: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
         if not is_admin_user(requester):
-            raise PermissionError(f"관리자({ADMIN_USER})만 접근할 수 있습니다.")
+            raise PermissionError(f"관리자({', '.join(ADMIN_USERS)})만 접근할 수 있습니다.")
 
         self._requester = requester
         self._records: list[dict] = []
 
-        self.setWindowTitle(f"⚙ Cloud Explorer 관리자 메뉴 — {ADMIN_USER}")
+        self.setWindowTitle(f"⚙ Cloud Explorer 관리자 메뉴 — {requester}")
         self.resize(940, 580)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
@@ -265,7 +266,7 @@ class AdminAuditLogDialog(QDialog):
 
         u_guide = QLabel(
             f"승인된 사용자 이름을 직접 추가하거나 삭제할 수 있습니다. (재빌드 없이 즉시 적용)\n"
-            f"관리자({ADMIN_USER}) 계정은 삭제할 수 없으며, 목록은 암호화되어 저장됩니다."
+            f"관리자({', '.join(ADMIN_USERS)}) 계정은 삭제할 수 없으며, 목록은 암호화되어 저장됩니다."
         )
         u_guide.setStyleSheet("color: #334155; font-size: 9.2pt;")
         u_lay.addWidget(u_guide)
