@@ -37,6 +37,11 @@ from openpyxl.drawing.text import (
 from openpyxl.utils import get_column_letter
 
 try:
+    from ev_sim_excel import generate_ev_simulation_excel
+except Exception:
+    generate_ev_simulation_excel = None
+
+try:
     import can
     import cantools
     HAS_CAN_LIBS = True
@@ -3539,6 +3544,37 @@ class CSVToExcelChartWorker(QThread):
                 "total_span_s": total_span_s,
             }
 
+    def _generate_ev_sim_xlsx(self, csv_list: list[str], is_batch: bool) -> tuple[str | None, dict | None]:
+        """사다리차/특장차 전동화 연료절감 시뮬레이션 4개 시트 엑셀 추가 생성."""
+        if generate_ev_simulation_excel is None or not csv_list:
+            return None, None
+        try:
+            if not is_batch:
+                sim_xlsx_path = os.path.splitext(csv_list[0])[0] + "_전동화시뮬레이션.xlsx"
+            else:
+                out_dir = os.path.dirname(os.path.abspath(csv_list[0]))
+                folder_name = os.path.basename(out_dir) or "전동화"
+                sim_xlsx_path = os.path.join(out_dir, f"{folder_name}_전동화시뮬레이션.xlsx")
+
+            self.progress.emit("4단계: 전동화 시뮬레이션 엑셀(4개 시트) 생성 중...", 97)
+            sim_res = generate_ev_simulation_excel(csv_list, sim_xlsx_path)
+            if sim_res.get("ok"):
+                extra = f", 누락 {sim_res['missing_count']}건" if sim_res.get("missing_count") else ""
+                self.log_msg.emit(
+                    f"  => 전동화 시뮬레이션 엑셀(4개 시트) 저장 완료: {sim_xlsx_path} "
+                    f"(유효 {sim_res.get('valid_count', 0)}건{extra})"
+                )
+            else:
+                self.log_msg.emit(
+                    f"  => 전동화 시뮬레이션 엑셀(4개 시트) 저장 완료 (필수 데이터 누락 안내 기록): {sim_xlsx_path}"
+                )
+                if sim_res.get("message"):
+                    self.log_msg.emit(f"     안내: {sim_res['message']}")
+            return sim_xlsx_path, sim_res
+        except Exception as exc:
+            self.log_msg.emit(f"  [주의] 전동화 시뮬레이션 엑셀 추가 생성 중 오류: {exc}")
+            return None, {"ok": False, "error": str(exc)}
+
     def run(self):
         try:
             if not self.csv_paths:
@@ -3548,10 +3584,13 @@ class CSVToExcelChartWorker(QThread):
 
             if not is_batch:
                 res = self._convert_single_csv(self.csv_paths[0], 0, 1, False)
+                sim_xlsx_path, sim_res = self._generate_ev_sim_xlsx([self.csv_paths[0]], False)
                 res["batch_mode"] = False
                 res["out_xlsxs"] = [res["xlsx_path"]]
                 res["failed_items"] = []
-                self.progress.emit("③ 엑셀 파일 생성 및 그래프 그리기가 완료되었습니다!", 100)
+                res["sim_xlsx_path"] = sim_xlsx_path
+                res["sim_result"] = sim_res
+                self.progress.emit("③ 엑셀 파일 및 전동화 시뮬레이션 생성이 완료되었습니다!", 100)
                 self.finished_ok.emit(res)
                 return
 
@@ -3573,9 +3612,12 @@ class CSVToExcelChartWorker(QThread):
                 preview = "\n".join(f"- {os.path.basename(p)}: {m}" for p, m in failed_items[:5])
                 raise RuntimeError(f"모든 CSV 파일의 엑셀 변환에 실패했습니다.\n{preview}")
 
+            sim_xlsx_path, sim_res = self._generate_ev_sim_xlsx(self.csv_paths, True)
             last_res["batch_mode"] = True
             last_res["out_xlsxs"] = out_xlsxs
             last_res["failed_items"] = failed_items
+            last_res["sim_xlsx_path"] = sim_xlsx_path
+            last_res["sim_result"] = sim_res
             self.log_msg.emit(
                 f"\n[③ CSV → 엑셀 일괄 변환 완료] 성공 {len(out_xlsxs)}개 / 실패 {len(failed_items)}개"
             )
@@ -6145,6 +6187,7 @@ class BLFAnalyzerWindow(QMainWindow):
 
     def _on_step2_done(self, result: dict):
         self.xlsx_path = result["xlsx_path"]
+        sim_xlsx_path = result.get("sim_xlsx_path")
         self.set_busy(False)
         self._render_in_app_charts(result)
         self._populate_stats_table(result)
@@ -6152,6 +6195,9 @@ class BLFAnalyzerWindow(QMainWindow):
         if result.get("batch_mode"):
             out_xlsxs = result.get("out_xlsxs") or [self.xlsx_path]
             failed_items = result.get("failed_items") or []
+            upload_files = list(out_xlsxs)
+            if sim_xlsx_path and os.path.isfile(sim_xlsx_path):
+                upload_files.append(sim_xlsx_path)
             if failed_items:
                 fail_preview = "\n".join(f"- {os.path.basename(p)}: {msg}" for p, msg in failed_items[:10])
                 if len(failed_items) > 10:
@@ -6163,12 +6209,15 @@ class BLFAnalyzerWindow(QMainWindow):
                     f"{len(failed_items)}개 실패했습니다.\n\n[실패 목록]\n{fail_preview}",
                 )
             else:
-                self.show_toast(f"CSV {len(out_xlsxs)}개 파일 → 엑셀 일괄 변환 완료", 3500)
-            self._upload_outputs_to_cloud_if_needed(out_xlsxs, "엑셀(차트·통계)")
+                self.show_toast(
+                    f"CSV {len(out_xlsxs)}개 파일 → 엑셀·전동화 시뮬레이션 일괄 변환 완료", 3500
+                )
+            self._upload_outputs_to_cloud_if_needed(upload_files, "엑셀(차트·통계·전동화시뮬레이션)")
         else:
-            self.show_toast("엑셀 그래프 생성 완료", 3000)
-            if self.xlsx_path:
-                self._upload_outputs_to_cloud_if_needed([self.xlsx_path], "엑셀(차트·통계)")
+            self.show_toast("엑셀 그래프 및 전동화 시뮬레이션 생성 완료", 3000)
+            upload_files = [p for p in (self.xlsx_path, sim_xlsx_path) if p and os.path.isfile(p)]
+            if upload_files:
+                self._upload_outputs_to_cloud_if_needed(upload_files, "엑셀(차트·통계·전동화시뮬레이션)")
 
     def _on_worker_error(self, err_msg: str):
         self.set_busy(False)
