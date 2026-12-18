@@ -3010,6 +3010,7 @@ class CSVToExcelChartWorker(QThread):
         dbc_units: dict[str, str] | None = None,
         dual_axis_pairs: list[tuple[str, str]] | None = None,
         from_folder: bool = False,
+        dbc_hint: str = "",
     ):
         super().__init__()
         if isinstance(csv_path, str):
@@ -3030,6 +3031,7 @@ class CSVToExcelChartWorker(QThread):
         self.include_summary = include_summary
         self.display_name_map = display_name_map or {}
         self.dbc_units = dbc_units or {}
+        self.dbc_hint = str(dbc_hint or "")
 
     def _emit_step(self, msg: str, local_pct: int, file_idx: int, total_files: int, is_batch: bool):
         if is_batch and total_files > 0:
@@ -3545,7 +3547,7 @@ class CSVToExcelChartWorker(QThread):
             }
 
     def _generate_ev_sim_xlsx(self, csv_list: list[str], is_batch: bool) -> tuple[str | None, dict | None]:
-        """사다리차/특장차 전동화 연료절감 시뮬레이션 4개 시트 엑셀 추가 생성."""
+        """실행 DBC 차종별 템플릿을 복사해 전동화 시뮬레이션 엑셀을 추가 생성."""
         if generate_ev_simulation_excel is None or not csv_list:
             return None, None
         try:
@@ -3556,17 +3558,25 @@ class CSVToExcelChartWorker(QThread):
                 folder_name = os.path.basename(out_dir) or "전동화"
                 sim_xlsx_path = os.path.join(out_dir, f"{folder_name}_전동화시뮬레이션.xlsx")
 
-            self.progress.emit("4단계: 전동화 시뮬레이션 엑셀(4개 시트) 생성 중...", 97)
-            sim_res = generate_ev_simulation_excel(csv_list, sim_xlsx_path)
+            self.progress.emit("4단계: 차종별 전동화 시뮬레이션 엑셀 생성 중...", 97)
+            sim_res = generate_ev_simulation_excel(csv_list, sim_xlsx_path, dbc_hint=self.dbc_hint)
+            if sim_res.get("skipped"):
+                if sim_res.get("message"):
+                    self.log_msg.emit(f"  [안내] {sim_res['message']}")
+                return None, sim_res
+
+            v_type = sim_res.get("vehicle_type") or "전동화"
+            tpl_name = os.path.basename(sim_res.get("template_path") or "")
+            tpl_tag = f", 템플릿: {tpl_name}" if tpl_name else ""
             if sim_res.get("ok"):
                 extra = f", 누락 {sim_res['missing_count']}건" if sim_res.get("missing_count") else ""
                 self.log_msg.emit(
-                    f"  => 전동화 시뮬레이션 엑셀(4개 시트) 저장 완료: {sim_xlsx_path} "
-                    f"(유효 {sim_res.get('valid_count', 0)}건{extra})"
+                    f"  => [{v_type}] 전동화 시뮬레이션 엑셀 저장 완료: {sim_xlsx_path} "
+                    f"(유효 {sim_res.get('valid_count', 0)}건{extra}{tpl_tag})"
                 )
             else:
                 self.log_msg.emit(
-                    f"  => 전동화 시뮬레이션 엑셀(4개 시트) 저장 완료 (필수 데이터 누락 안내 기록): {sim_xlsx_path}"
+                    f"  => [{v_type}] 전동화 시뮬레이션 엑셀 저장 완료 (필수 데이터 누락 안내 기록{tpl_tag}): {sim_xlsx_path}"
                 )
                 if sim_res.get("message"):
                     self.log_msg.emit(f"     안내: {sim_res['message']}")
@@ -6178,6 +6188,7 @@ class BLFAnalyzerWindow(QMainWindow):
             dbc_units=self.dbc_units,
             dual_axis_pairs=dual_pairs,
             from_folder=from_folder,
+            dbc_hint=self.ed_dbc.text().strip(),
         )
         self._worker.progress.connect(self.set_status)
         self._worker.log_msg.connect(self.log)
