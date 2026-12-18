@@ -17,6 +17,7 @@ from typing import Optional
 
 import openpyxl
 from openpyxl.chart import BarChart, Reference
+from openpyxl.formatting.rule import ColorScaleRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 import pandas as pd
@@ -459,7 +460,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         ws1[f"A{gi}"].font = f_body
         ws1.row_dimensions[gi].height = 18
 
-    for col_l, w in (("A", 18), ("B", 18), ("C", 13), ("D", 13), ("E", 3), ("F", 16), ("G", 14), ("H", 14), ("I", 12), ("J", 12)):
+    for col_l, w in (("A", 20), ("B", 20), ("C", 20), ("D", 20), ("E", 15), ("F", 15), ("G", 15), ("H", 15), ("I", 15), ("J", 15)):
         ws1.column_dimensions[col_l].width = w
 
     # =========================================================================
@@ -595,65 +596,106 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         ws2.column_dimensions[get_column_letter(col_i)].width = w
 
     # =========================================================================
-    # 시트 3: 3_3D맵_연료소모율 (압력 20~220 bar × 펌프 RPM 600~1500)
+    # 시트 3: 3_3D맵_연료소모율 (압력 20~220 bar × 펌프 RPM 600~1500, 3색 히트맵)
     # =========================================================================
     ws3.views.sheetView[0].showGridLines = False
+    ws3.freeze_panes = "C6"
+
+    s3_sub_fill = PatternFill("solid", fgColor="435B82")
+    s3_rpm_fill = PatternFill("solid", fgColor="2B3A67")
+    s3_bar_fill = PatternFill("solid", fgColor="5E789E")
+    f_s3_sec = Font(name="Malgun Gothic", size=10, bold=True, color="FFFFFF")
+    f_s3_hdr = Font(name="Malgun Gothic", size=9, bold=True, color="FFFFFF")
+    f_s3_val = Font(name="Malgun Gothic", size=9, color="1E293B")
+    white_side = Side(border_style="thin", color="FFFFFF")
+    s3_hdr_bdr = Border(left=white_side, right=white_side, top=white_side, bottom=white_side)
+    s3_val_bdr = Border(
+        left=Side(border_style="thin", color="E2E8F0"),
+        right=Side(border_style="thin", color="E2E8F0"),
+        top=Side(border_style="thin", color="E2E8F0"),
+        bottom=Side(border_style="thin", color="E2E8F0"),
+    )
+
     ws3.merge_cells("A1:U1")
-    ws3["A1"] = "실작업 엔진 연료소모율 3D 맵 테이블 (단위: L/h) — 2D 이중선형보간 기준표"
+    ws3["A1"] = "5톤 사다리차 실작업 엔진 연료소모율 3D 맵 테이블 (단위: L/h) — 2D 이중선형보간 기준표"
     ws3["A1"].font = f_title
     ws3["A1"].fill = navy_fill
-    ws3.row_dimensions[1].height = 28
+    ws3["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws3.row_dimensions[1].height = 30.0
 
     ws3.merge_cells("A2:U2")
-    ws3["A2"] = "※ '2_기준모델_Base_Data'의 다중회귀식(최소 하한 = 시트 1 공회전 연료율)으로 자동 생성됩니다."
+    ws3["A2"] = (
+        "※ '2_기준모델_Base_Data'의 다중회귀식(최소 하한 = 시트 1 공회전 연료율)으로 자동 생성됩니다. "
+        "추후 사다리차 엔진 실측 3D 등고선 수치를 C6:U26에 직접 덮어쓰면 시트 4에 즉시 반영됩니다."
+    )
     ws3["A2"].font = f_sub
-    ws3.row_dimensions[2].height = 19
+    ws3["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    ws3.row_dimensions[2].height = 20.1
 
     ws3.merge_cells("C4:U4")
-    ws3["C4"] = "유압 펌프 회전수 (Pump RPM = 모터 RPM × 감속비) →"
-    ws3["C4"].font = f_sec
-    ws3["C4"].fill = sub_fill
+    ws3["C4"] = "유압 펌프 회전수 (Pump RPM = 모터 RPM × 감속비 0.5) →"
+    ws3["C4"].font = f_s3_sec
+    ws3["C4"].fill = s3_sub_fill
     ws3["C4"].alignment = Alignment(horizontal="center", vertical="center")
-    ws3.row_dimensions[4].height = 22
+    ws3.row_dimensions[4].height = 22.0
 
     ws3["B5"] = "오일압력(bar) \\ RPM"
-    ws3["B5"].font = f_th
-    ws3["B5"].fill = head_fill
+    ws3["B5"].font = f_s3_hdr
+    ws3["B5"].fill = s3_rpm_fill
     ws3["B5"].alignment = Alignment(horizontal="center", vertical="center")
-    ws3["B5"].border = bdr
+    ws3["B5"].border = s3_hdr_bdr
+    ws3.row_dimensions[5].height = 24.0
 
     rpms = list(range(600, 1550, 50))  # 19개 (C~U)
     for j, rpm_val in enumerate(rpms):
         col_idx = 3 + j
         c = ws3.cell(5, col_idx, rpm_val)
-        c.font = f_th
-        c.fill = head_fill
+        c.font = f_s3_hdr
+        c.fill = s3_rpm_fill
+        c.number_format = "#,##0"
         c.alignment = Alignment(horizontal="center", vertical="center")
-        c.border = bdr
+        c.border = s3_hdr_bdr
         ws3.column_dimensions[get_column_letter(col_idx)].width = 8.5
 
     pressures = list(range(20, 230, 10))  # 21개 (R6~R26)
     for i, bar_val in enumerate(pressures):
         r = 6 + i
+        ws3.row_dimensions[r].height = 19.0
         cb = ws3.cell(r, 2, bar_val)
-        cb.font = f_bold
-        cb.fill = soft_fill
+        cb.font = f_s3_hdr
+        cb.fill = s3_bar_fill
+        cb.number_format = "#,##0"
         cb.alignment = Alignment(horizontal="center", vertical="center")
-        cb.border = bdr
+        cb.border = s3_hdr_bdr
         for j in range(len(rpms)):
             col_idx = 3 + j
             col_l = get_column_letter(col_idx)
             cell = ws3.cell(
                 r,
                 col_idx,
-                f"=MAX('1_시뮬레이션_요약'!$C$11,'2_기준모델_Base_Data'!$K$5*{col_l}$5+'2_기준모델_Base_Data'!$K$6*$B{r}+'2_기준모델_Base_Data'!$K$7)",
+                f"=MAX('1_시뮬레이션_요약'!$C$11, '2_기준모델_Base_Data'!$K$5*{col_l}$5 + '2_기준모델_Base_Data'!$K$6*$B{r} + '2_기준모델_Base_Data'!$K$7)",
             )
-            cell.font = f_body
+            cell.font = f_s3_val
             cell.number_format = "0.00"
             cell.alignment = Alignment(horizontal="right", vertical="center")
-            cell.border = bdr
-    ws3.column_dimensions["A"].width = 3
-    ws3.column_dimensions["B"].width = 18
+            cell.border = s3_val_bdr
+
+    # 3색 그라데이션 조건부 서식 (녹색 -> 노랑 -> 빨강 히트맵)
+    ws3.conditional_formatting.add(
+        "C6:U26",
+        ColorScaleRule(
+            start_type="min",
+            start_color="63BE7B",
+            mid_type="percentile",
+            mid_value=50,
+            mid_color="FFEB84",
+            end_type="max",
+            end_color="F8696B",
+        ),
+    )
+
+    ws3.column_dimensions["A"].width = 1.0
+    ws3.column_dimensions["B"].width = 18.0
 
     # =========================================================================
     # 시트 4: 4_전동화_연료절감_계산 (최대 50건 + 56행 합계)
