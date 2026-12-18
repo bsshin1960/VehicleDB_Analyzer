@@ -259,9 +259,57 @@ def extract_ev_metrics_from_csv(csv_path: str) -> dict:
     }
 
 
+def _apply_print_setup(
+    ws,
+    *,
+    orientation: str = "landscape",
+    paper_size: int = 9,
+    scale: int | None = None,
+    fit_to_page: bool = True,
+    fit_to_width: int = 1,
+    fit_to_height: int = 1,
+    left: float = 0.0,
+    right: float = 0.0,
+    top: float = 0.0,
+    bottom: float = 0.0,
+    header: float = 0.0,
+    footer: float = 0.0,
+    h_center: bool = True,
+    v_center: bool = False,
+    print_area: str | None = None,
+    zoom_scale: int | None = None,
+) -> None:
+    """엑셀출력샘플_사다리차.xlsx와 동일한 보기(눈금선 숨김)·인쇄 방향·여백·맞춤 설정 적용."""
+    sv = ws.views.sheetView[0]
+    sv.showGridLines = False
+    if zoom_scale is not None:
+        sv.zoomScale = zoom_scale
+
+    ws.page_setup.orientation = orientation
+    ws.page_setup.paperSize = paper_size
+    if scale is not None:
+        ws.page_setup.scale = scale
+    ws.sheet_properties.pageSetUpPr.fitToPage = fit_to_page
+    if fit_to_page:
+        ws.page_setup.fitToWidth = fit_to_width
+        ws.page_setup.fitToHeight = fit_to_height
+
+    ws.page_margins.left = left
+    ws.page_margins.right = right
+    ws.page_margins.top = top
+    ws.page_margins.bottom = bottom
+    ws.page_margins.header = header
+    ws.page_margins.footer = footer
+
+    ws.print_options.horizontalCentered = h_center
+    ws.print_options.verticalCentered = v_center
+    if print_area:
+        ws.print_area = print_area
+
+
 def _write_missing_banner(ws, title: str, msg: str, max_col: int = 10) -> None:
     """필수 데이터 누락 시 해당 시트에 한글 안내 메시지를 명확히 기록한다."""
-    ws.views.sheetView[0].showGridLines = False
+    _apply_print_setup(ws, orientation="landscape", paper_size=9, h_center=True, v_center=True)
     navy_fill = PatternFill("solid", fgColor="1C2541")
     warn_fill = PatternFill("solid", fgColor="FEF2F2")
     title_f = Font(name="Malgun Gothic", size=13, bold=True, color="FFFFFF")
@@ -359,13 +407,13 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws1["A1"].font = f_title
     ws1["A1"].fill = navy_fill
     ws1["A1"].alignment = Alignment(horizontal="left", vertical="center")
-    ws1.row_dimensions[1].height = 30
+    ws1.row_dimensions[1].height = 33.95
 
     ws1.merge_cells("A2:J2")
     src_preview = valid_items[0]["label"] + (f" 외 {len(valid_items) - 1}건" if len(valid_items) > 1 else "")
     ws1["A2"] = f"기준 데이터: {src_preview} (총 {len(valid_items)}건 실측 CSV 자동 반영)"
     ws1["A2"].font = f_sub
-    ws1.row_dimensions[2].height = 20
+    ws1.row_dimensions[2].height = 20.1
 
     ws1.merge_cells("A4:D4")
     ws1["A4"] = "1. 전동화 사양 및 기준 파라미터 (파란색 셀 수정 가능)"
@@ -411,7 +459,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
 
     for idx in range(12):
         r = 5 + idx
-        ws1.row_dimensions[r].height = 22
+        ws1.row_dimensions[r].height = 20.1
         l_lbl, l_val, l_fmt, l_inp = left_params[idx]
         ws1.merge_cells(f"A{r}:B{r}")
         ws1.merge_cells(f"C{r}:D{r}")
@@ -446,7 +494,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws1["A18"] = "3. 전동화 시뮬레이션 산출 로직 및 사용 가이드"
     ws1["A18"].font = f_sec
     ws1["A18"].fill = sub_fill
-    ws1.row_dimensions[18].height = 22
+    ws1.row_dimensions[18].height = 21.95
 
     guides = [
         "① [구간 분리 입력] 무부하 대기(State 0, 1)와 실작업(State 2~4)을 분리하여 실측 CSV에서 자동 계산합니다.",
@@ -458,10 +506,34 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         ws1.merge_cells(f"A{gi}:J{gi}")
         ws1[f"A{gi}"] = gtxt
         ws1[f"A{gi}"].font = f_body
-        ws1.row_dimensions[gi].height = 18
+        ws1.row_dimensions[gi].height = 18.95
 
-    for col_l, w in (("A", 20), ("B", 20), ("C", 20), ("D", 20), ("E", 15), ("F", 15), ("G", 15), ("H", 15), ("I", 15), ("J", 15)):
+    for col_l, w in (
+        ("A", 20.625), ("B", 20.625), ("C", 20.625), ("D", 20.625),
+        ("E", 3.0),
+        ("F", 15.625), ("G", 15.625), ("H", 15.625), ("I", 15.625), ("J", 15.625),
+        ("K", 1.375),
+    ):
         ws1.column_dimensions[col_l].width = w
+
+    _apply_print_setup(
+        ws1,
+        orientation="landscape",
+        paper_size=9,
+        scale=75,
+        fit_to_page=True,
+        fit_to_width=1,
+        fit_to_height=1,
+        left=0.0,
+        right=0.0,
+        top=0.0,
+        bottom=0.0,
+        header=0.0,
+        footer=0.0,
+        h_center=True,
+        v_center=True,
+        print_area="A1:K40",
+    )
 
     # =========================================================================
     # 시트 2: 2_기준모델_Base_Data
@@ -471,12 +543,12 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws2["A1"] = "전동화 기준 운전 프로파일(실측 CSV 자동 산출) 및 5톤 디젤(D6GB) 3D 회귀 Base Data"
     ws2["A1"].font = f_title
     ws2["A1"].fill = navy_fill
-    ws2.row_dimensions[1].height = 28
+    ws2.row_dimensions[1].height = 30.0
 
     ws2.merge_cells("A2:L2")
     ws2["A2"] = "※ 표 A는 선택된 CSV 실측 데이터를 상태별(무부하 대기 / 가·감속 과도 / 본 작업)로 자동 집계한 프로파일이며, 표 B·C는 5톤 디젤(D6GB) 3D맵 회귀 기준입니다."
     ws2["A2"].font = f_sub
-    ws2.row_dimensions[2].height = 19
+    ws2.row_dimensions[2].height = 20.1
 
     ws2.merge_cells("A4:F4")
     ws2["A4"] = f"A. 실측 CSV 기준 운전 프로파일 ({src_preview})"
@@ -486,7 +558,8 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws2["H4"] = "B. 5톤 디젤(D6GB) 3D 맵 다중선형 회귀계수 (자동 연동)"
     ws2["H4"].font = f_sec
     ws2["H4"].fill = sub_fill
-    ws2.row_dimensions[4].height = 23
+    ws2.row_dimensions[4].height = 21.95
+    ws2.row_dimensions[5].height = 21.95
 
     # 표 A: 여러 CSV일 경우 첫 번째 유효 CSV 또는 합산 프로파일 계산
     if len(valid_items) == 1:
@@ -531,7 +604,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
             c.number_format = fmt
             c.alignment = Alignment(horizontal="left" if ci == 1 else "right", vertical="center")
             c.border = bdr
-        ws2.row_dimensions[r].height = 21
+        ws2.row_dimensions[r].height = 20.1
 
     # 표 B: 회귀계수
     reg_rows = [
@@ -561,7 +634,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws2["A11"] = "C. 5톤 디젤엔진(D6GB, 63~64cc 유압펌프) 실측 작업 연료소모 Base Data"
     ws2["A11"].font = f_sec
     ws2["A11"].fill = sub_fill
-    ws2.row_dimensions[11].height = 23
+    ws2.row_dimensions[11].height = 21.95
 
     c_headers = [
         "No.", "측정 일자 / 차수", "총 가동시간\n(hr)", "작업시간\n(hr)", "평균 펌프회전수\n(RPM)",
@@ -578,6 +651,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
 
     for idx, sample in enumerate(_D6GB_BASE_SAMPLES):
         r = 13 + idx
+        ws2.row_dimensions[r].height = 20.1
         for ci, val in enumerate(sample, start=1):
             c = ws2.cell(r, ci, val)
             c.font = f_body
@@ -592,8 +666,32 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         cl.font = f_body
         cl.border = bdr
 
-    for col_i, w in enumerate((6, 24, 13, 12, 15, 14, 13, 13, 14, 13, 15, 11), start=1):
+    for r in range(22, 37):
+        ws2.row_dimensions[r].height = 18.95
+    ws2.row_dimensions[37].height = 7.5
+
+    for col_i, w in enumerate((19.375, 22.0, 12.0, 11.0, 14.0, 14.0, 13.0, 13.0, 14.0, 13.0, 15.0, 11.0, 1.625), start=1):
         ws2.column_dimensions[get_column_letter(col_i)].width = w
+
+    ws2.freeze_panes = "C22"
+    _apply_print_setup(
+        ws2,
+        orientation="landscape",
+        paper_size=9,
+        scale=77,
+        fit_to_page=True,
+        fit_to_width=1,
+        fit_to_height=1,
+        left=0.0,
+        right=0.0,
+        top=0.0,
+        bottom=0.0,
+        header=0.0,
+        footer=0.5118110236220472,
+        h_center=True,
+        v_center=True,
+        print_area="A1:M37",
+    )
 
     # =========================================================================
     # 시트 3: 3_3D맵_연료소모율 (압력 20~220 bar × 펌프 RPM 600~1500, 3색 히트맵)
@@ -637,7 +735,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws3["C4"].font = f_s3_sec
     ws3["C4"].fill = s3_sub_fill
     ws3["C4"].alignment = Alignment(horizontal="center", vertical="center")
-    ws3.row_dimensions[4].height = 22.0
+    ws3.row_dimensions[4].height = 21.95
 
     ws3["B5"] = "오일압력(bar) \\ RPM"
     ws3["B5"].font = f_s3_hdr
@@ -655,12 +753,12 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         c.number_format = "#,##0"
         c.alignment = Alignment(horizontal="center", vertical="center")
         c.border = s3_hdr_bdr
-        ws3.column_dimensions[get_column_letter(col_idx)].width = 8.5
+        ws3.column_dimensions[get_column_letter(col_idx)].width = 8.0
 
     pressures = list(range(20, 230, 10))  # 21개 (R6~R26)
     for i, bar_val in enumerate(pressures):
         r = 6 + i
-        ws3.row_dimensions[r].height = 19.0
+        ws3.row_dimensions[r].height = 18.95
         cb = ws3.cell(r, 2, bar_val)
         cb.font = f_s3_hdr
         cb.fill = s3_bar_fill
@@ -694,8 +792,27 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         ),
     )
 
-    ws3.column_dimensions["A"].width = 1.0
+    ws3.column_dimensions["A"].width = 0.875
     ws3.column_dimensions["B"].width = 18.0
+
+    _apply_print_setup(
+        ws3,
+        orientation="landscape",
+        paper_size=9,
+        scale=78,
+        fit_to_page=True,
+        fit_to_width=1,
+        fit_to_height=1,
+        left=0.0,
+        right=0.0,
+        top=0.3937007874015748,
+        bottom=0.0,
+        header=0.0,
+        footer=0.0,
+        h_center=True,
+        v_center=False,
+        print_area="A1:U30",
+    )
 
     # =========================================================================
     # 시트 4: 4_전동화_연료절감_계산 (최대 50건 + 56행 합계)
@@ -705,12 +822,12 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws4["A1"] = "전동화(e-PTO) 로깅 데이터 기반 연료절감 · 운영비 · CO₂ 자동 계산"
     ws4["A1"].font = f_title
     ws4["A1"].fill = navy_fill
-    ws4.row_dimensions[1].height = 28
+    ws4.row_dimensions[1].height = 30.0
 
     ws4.merge_cells("A2:V2")
     ws4["A2"] = "※ 파란색 입력칸(A~J열)에 CSV 실측 데이터가 자동 입력되며, K~V열(엔진 등가 연료 역산·절감율·운영비)은 3D맵 2D 보간 수식으로 자동 계산됩니다."
     ws4["A2"].font = f_sub
-    ws4.row_dimensions[2].height = 19
+    ws4.row_dimensions[2].height = 20.1
 
     ws4.merge_cells("A4:J4")
     ws4["A4"] = "전동화 로깅 데이터 입력 (실측 CSV 자동 입력)"
@@ -724,7 +841,7 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
     ws4["X4"] = "2D 보간 보조열"
     ws4["X4"].font = f_sec
     ws4["X4"].fill = head_fill
-    ws4.row_dimensions[4].height = 23
+    ws4.row_dimensions[4].height = 21.95
 
     s4_headers = [
         (1, "No."), (2, "운행 일자 / 작업 현장"), (3, "총 주행거리\n(km)"), (4, "총 가동시간\n(hr)"),
@@ -743,11 +860,12 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         c.fill = head_fill
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         c.border = bdr
-    ws4.row_dimensions[5].height = 32
+    ws4.row_dimensions[5].height = 36.0
 
     max_rows = 50
     for idx in range(max_rows):
         r = 6 + idx
+        ws4.row_dimensions[r].height = 21.0
         ws4.cell(r, 1, idx + 1).alignment = Alignment(horizontal="center", vertical="center")
         ws4.cell(r, 1).font = f_body
         ws4.cell(r, 1).border = bdr
@@ -847,7 +965,8 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
         c.number_format = fmt
         c.alignment = Alignment(horizontal="right", vertical="center")
         c.border = bdr
-    ws4.row_dimensions[56].height = 24
+    ws4.row_dimensions[56].height = 24.95
+    ws4.row_dimensions[57].height = 10.5
 
     # 일부 CSV에서 필수 컬럼 누락이 발생한 경우 하단(58행~)에 누락 안내 표기
     if invalid_items:
@@ -870,11 +989,36 @@ def generate_ev_simulation_excel(csv_paths: list[str], out_xlsx: str) -> dict:
             ws4.row_dimensions[rr].height = 20
 
     for ci, w in (
-        (1, 6), (2, 34), (3, 12), (4, 12), (5, 14), (6, 13), (7, 13), (8, 13), (9, 13), (10, 14),
-        (11, 12), (12, 12), (13, 13), (14, 13), (15, 13), (16, 13), (17, 13), (18, 13), (19, 13),
-        (20, 14), (21, 13), (22, 14), (23, 3), (24, 9), (25, 9), (26, 9), (27, 9),
+        (1, 5.0), (2, 34.75), (3, 10.0), (4, 10.0), (5, 12.0),
+        (6, 11.0), (7, 11.0), (8, 11.0), (9, 11.0), (10, 11.0),
+        (11, 10.0), (12, 10.0),
+        (13, 11.0), (14, 11.0), (15, 11.0), (16, 11.0), (17, 11.0), (18, 11.0),
+        (19, 12.0), (20, 12.0), (21, 11.0), (22, 12.0),
+        (23, 2.0), (24, 7.0), (25, 7.0), (26, 7.0), (27, 7.0), (28, 1.375),
     ):
         ws4.column_dimensions[get_column_letter(ci)].width = w
+
+    ws4.freeze_panes = "C6"
+    s4_last_print_row = (58 + len(invalid_items)) if invalid_items else 56
+    _apply_print_setup(
+        ws4,
+        orientation="landscape",
+        paper_size=9,
+        scale=45,
+        fit_to_page=True,
+        fit_to_width=1,
+        fit_to_height=1,
+        left=0.0,
+        right=0.0,
+        top=0.3937007874015748,
+        bottom=0.0,
+        header=0.0,
+        footer=0.0,
+        h_center=True,
+        v_center=False,
+        print_area=f"A1:AA{s4_last_print_row}",
+        zoom_scale=85,
+    )
 
     # =========================================================================
     # 시트 1 하단 비교 막대 차트 2개 (시트 4 데이터 연동)
